@@ -28,17 +28,86 @@ const modePromise = (async () => {
 })();
 
 async function api(path, opts) {
-  const mode = await modePromise;
-  if (mode === 'server') {
-    const res = await fetch(path, {
-      headers: { 'Content-Type': 'application/json' },
-      ...(opts || {}),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || ('Request failed: ' + res.status));
-    return data;
+  try {
+    const mode = await modePromise;
+    if (mode === 'server') {
+      const res = await fetch(path, {
+        headers: { 'Content-Type': 'application/json' },
+        ...(opts || {}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('Request failed: ' + res.status));
+      return data;
+    }
+    return LocalStore.request(path, opts);
+  } catch (err) {
+    // Never fail silently: show a clear message on screen, then let the caller know.
+    showErrorToast(err && err.message ? err.message : 'Could not save — please try again.');
+    throw err;
   }
-  return LocalStore.request(path, opts);
+}
+
+/* ---------- toasts: errors, undo, celebrations ---------- */
+let lastErrorMsg = '', lastErrorAt = 0;
+function showToast(message, opts) {
+  const wrap = $('#toast-wrap');
+  if (!wrap) return null;
+  const el = document.createElement('div');
+  el.className = 'toast' + (opts && opts.kind ? ' ' + opts.kind : '');
+  const text = document.createElement('span');
+  text.textContent = message;
+  el.appendChild(text);
+  if (opts && opts.actionLabel) {
+    const btn = document.createElement('button');
+    btn.className = 'btn small';
+    btn.type = 'button';
+    btn.textContent = opts.actionLabel;
+    btn.addEventListener('click', () => { if (opts.onAction) opts.onAction(); el.remove(); });
+    el.appendChild(btn);
+  }
+  wrap.appendChild(el);
+  setTimeout(() => el.remove(), (opts && opts.ms) || 6000);
+  return el;
+}
+function showErrorToast(message) {
+  const now = Date.now();
+  if (message === lastErrorMsg && now - lastErrorAt < 5000) return;
+  lastErrorMsg = message;
+  lastErrorAt = now;
+  showToast('⚠ ' + message, { kind: 'error', ms: 8000 });
+}
+
+function celebrate(message, key) {
+  if (state.settings.celebrations === '0') return;
+  const today = todayStr();
+  try {
+    const seen = JSON.parse(localStorage.getItem('adhd-celebrated') || '{}');
+    if (seen[key] === today) return;
+    seen[key] = today;
+    localStorage.setItem('adhd-celebrated', JSON.stringify(seen));
+  } catch (e) { /* celebrate anyway */ }
+  // Light confetti burst — plain CSS/JS, no library.
+  const wrap = document.createElement('div');
+  wrap.className = 'confetti';
+  wrap.setAttribute('aria-hidden', 'true');
+  const colors = ['#2e7d6b', '#e0a100', '#c25e7a', '#4a6fa5', '#7d5ba6'];
+  for (let i = 0; i < 50; i += 1) {
+    const piece = document.createElement('span');
+    piece.style.left = Math.random() * 100 + '%';
+    piece.style.background = colors[i % colors.length];
+    piece.style.animationDelay = (Math.random() * 0.4) + 's';
+    piece.style.animationDuration = (2 + Math.random() * 1.5) + 's';
+    wrap.appendChild(piece);
+  }
+  document.body.appendChild(wrap);
+  setTimeout(() => wrap.remove(), 4500);
+  showToast(message, { kind: 'celebrate', ms: 6000 });
+}
+function checkTop3Celebration(tasks, date) {
+  const top3 = tasks.filter((t) => t.date === date && t.top3);
+  if (top3.length > 0 && top3.every((t) => t.done)) {
+    celebrate('🎉 You finished your Top 3 — well done!', 'top3:' + date);
+  }
 }
 
 async function storageNote() {
@@ -80,23 +149,32 @@ const state = {
 };
 
 /* ---------- settings / theme ---------- */
+// Each theme has its own accent colour. It is used unless the user picked
+// a custom accent in Settings (accentCustom = '1').
+const THEME_ACCENTS = { calm: '#2e7d6b', focus: '#2f5d8a', warm: '#b4622d', dark: '#57b894' };
+function themeAccent(theme) { return THEME_ACCENTS[theme] || THEME_ACCENTS.calm; }
+
 function applySettings(s) {
   state.settings = s;
   document.documentElement.setAttribute('data-theme', s.theme || 'calm');
   document.documentElement.setAttribute('data-font', s.fontSize || 'normal');
-  document.documentElement.style.setProperty('--accent', s.accent || '#2e7d6b');
+  const accent = s.accentCustom === '1' ? (s.accent || themeAccent(s.theme)) : themeAccent(s.theme);
+  document.documentElement.style.setProperty('--accent', accent);
   $('#brain-dump-card').classList.toggle('hidden', s.showBrainDump !== '1');
   $('#dopamine-card').classList.toggle('hidden', s.showDopamine !== '1');
   $('#habits-daily-card').classList.toggle('hidden', s.showHabits !== '1');
   $('#low-energy-banner').classList.toggle('hidden', s.lowEnergy !== '1');
   $('#set-theme').value = s.theme || 'calm';
-  $('#set-accent').value = s.accent || '#2e7d6b';
+  $('#set-accent').value = accent;
   $('#set-font').value = s.fontSize || 'normal';
   $('#set-week').value = s.startOfWeek || 'mon';
   $('#set-brain').checked = s.showBrainDump === '1';
   $('#set-dopamine').checked = s.showDopamine === '1';
   $('#set-habits').checked = s.showHabits === '1';
   $('#set-low').checked = s.lowEnergy === '1';
+  $('#set-reminder').checked = s.reminderOn === '1';
+  $('#set-reminder-time').value = s.reminderTime || '09:00';
+  $('#set-celebrate').checked = s.celebrations !== '0';
   state.weekStart = weekStartOf(state.date, s.startOfWeek || 'mon');
   state.habitWeekStart = state.weekStart;
 }
@@ -126,12 +204,17 @@ function printTitles() {
   if (state.view === 'yearly') return ['Yearly Plan — ' + state.year, 'Twelve months, one step at a time.'];
   return ['ADHD Planner', ''];
 }
-$$('.print-btn').forEach((b) => b.addEventListener('click', () => {
+$$('.print-btn').forEach((b) => b.addEventListener('click', async () => {
   showView(b.dataset.print);
+  // Wait for the view to finish loading (and the browser to paint it)
+  // before opening the print dialog — printing after 50ms could print
+  // a half-empty page.
+  await renderView(b.dataset.print);
   const [title, sub] = printTitles();
   $('#print-title').textContent = title;
   $('#print-subtitle').textContent = sub;
-  setTimeout(() => window.print(), 50);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  window.print();
 }));
 
 /* ---------- shared task row ---------- */
@@ -144,10 +227,12 @@ function taskRowHtml(t, showDate) {
       <span class="task-title ${t.done ? 'done' : ''}">${esc(t.title)}</span>
       <span class="pill" style="background:${esc(color)}">${esc(t.category)}</span>
       <span class="pill ${t.priority}">${t.priority}</span>
+      ${t.repeat && t.repeat !== 'none' ? `<span class="pill repeat" title="Repeats ${t.repeat}">🔁 ${t.repeat}</span>` : ''}
       <div class="task-meta">${t.time ? '🕐 ' + esc(t.time) : ''}${showDate ? ' · ' + fmtShort(t.date) : ''}</div>
       ${t.notes ? `<div class="task-notes">${esc(t.notes)}</div>` : ''}
     </div>
     <button class="star-btn ${t.top3 ? 'on' : ''}" data-task-star="${t.id}" title="Top 3" aria-label="Mark as Top 3">★</button>
+    <button class="icon-btn no-print" data-task-focus="${t.id}" title="Focus on this task" aria-label="Focus on this task">▶</button>
     <button class="icon-btn no-print" data-task-edit="${t.id}" title="Edit" aria-label="Edit task">✏️</button>
     <button class="icon-btn no-print" data-task-del="${t.id}" title="Delete" aria-label="Delete task">🗑</button>
   </li>`;
@@ -156,8 +241,12 @@ function taskRowHtml(t, showDate) {
 document.addEventListener('click', async (e) => {
   const toggle = e.target.closest('[data-task-toggle]');
   if (toggle) {
-    await api('/api/tasks/' + toggle.dataset.taskToggle + '/toggle', { method: 'POST' });
+    const updated = await api('/api/tasks/' + toggle.dataset.taskToggle + '/toggle', { method: 'POST' });
     renderView(state.view);
+    if (updated.done) {
+      const dayTasks = await api('/api/tasks?date=' + updated.date);
+      checkTop3Celebration(dayTasks, updated.date);
+    }
     return;
   }
   const star = e.target.closest('[data-task-star]');
@@ -166,6 +255,14 @@ document.addEventListener('click', async (e) => {
     const all = await api('/api/tasks?from=0000-01-01&to=9999-12-31');
     const t = all.find((x) => String(x.id) === String(id));
     if (t) {
+      // Top 3 means at most 3: refuse a 4th star on the same day.
+      if (!t.top3) {
+        const dayTop3 = all.filter((x) => x.date === t.date && x.top3).length;
+        if (dayTop3 >= 3) {
+          alert('Top 3 already has 3 tasks for that day — unstar one first.');
+          return;
+        }
+      }
       await api('/api/tasks/' + id, { method: 'PUT', body: JSON.stringify({ top3: !t.top3 }) });
       renderView(state.view);
     }
@@ -173,9 +270,38 @@ document.addEventListener('click', async (e) => {
   }
   const del = e.target.closest('[data-task-del]');
   if (del) {
-    if (confirm('Delete this task?')) {
-      await api('/api/tasks/' + del.dataset.taskDel, { method: 'DELETE' });
+    const id = del.dataset.taskDel;
+    const all = await api('/api/tasks?from=0000-01-01&to=9999-12-31');
+    const t = all.find((x) => String(x.id) === String(id));
+    const msg = t && t.repeat && t.repeat !== 'none'
+      ? 'Delete this task? This also stops it repeating.'
+      : 'Delete this task?';
+    if (confirm(msg)) {
+      await api('/api/tasks/' + id, { method: 'DELETE' });
+      if (t) {
+        showToast('Task deleted.', {
+          actionLabel: 'Undo',
+          onAction: async () => {
+            await api('/api/tasks', { method: 'POST', body: JSON.stringify({ title: t.title, date: t.date, time: t.time, priority: t.priority, category: t.category, notes: t.notes, top3: t.top3, repeat: t.repeat }) });
+            renderView(state.view);
+          },
+        });
+      }
       renderView(state.view);
+    }
+    return;
+  }
+  const focusBtn = e.target.closest('[data-task-focus]');
+  if (focusBtn) {
+    const id = focusBtn.dataset.taskFocus;
+    const all = await api('/api/tasks?from=0000-01-01&to=9999-12-31');
+    const t = all.find((x) => String(x.id) === String(id));
+    if (t) {
+      focusStopTimer();
+      focus.taskId = t.id;
+      focus.taskTitle = t.title;
+      focusSetMode('focus');
+      showView('focus');
     }
     return;
   }
@@ -188,9 +314,14 @@ document.addEventListener('click', async (e) => {
     const title = prompt('Task:', t.title);
     if (title === null || !title.trim()) return;
     const time = prompt('Time (HH:MM, or leave empty):', t.time || '');
+    const notes = prompt('Note (optional):', t.notes || '');
     await api('/api/tasks/' + id, {
       method: 'PUT',
-      body: JSON.stringify({ title: title.trim(), time: time && /^\d{2}:\d{2}$/.test(time) ? time : '' }),
+      body: JSON.stringify({
+        title: title.trim(),
+        time: time && /^\d{2}:\d{2}$/.test(time) ? time : '',
+        notes: notes === null ? t.notes : notes,
+      }),
     });
     renderView(state.view);
   }
@@ -270,6 +401,13 @@ $('#daily-date').addEventListener('change', (e) => { if (e.target.value) { state
 
 $('#task-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if ($('#task-top3').checked) {
+    const dayTasks = await api('/api/tasks?date=' + state.date);
+    if (dayTasks.filter((t) => t.top3).length >= 3) {
+      alert('Top 3 already has 3 tasks today — unstar one first, or add this task without Top 3.');
+      return;
+    }
+  }
   await api('/api/tasks', {
     method: 'POST',
     body: JSON.stringify({
@@ -278,10 +416,12 @@ $('#task-form').addEventListener('submit', async (e) => {
       time: $('#task-time').value || '',
       priority: $('#task-priority').value,
       category: $('#task-category').value,
+      notes: $('#task-notes').value.trim(),
       top3: $('#task-top3').checked,
+      repeat: $('#task-repeat').value,
     }),
   });
-  $('#task-title').value = ''; $('#task-time').value = ''; $('#task-top3').checked = false;
+  $('#task-title').value = ''; $('#task-time').value = ''; $('#task-notes').value = ''; $('#task-top3').checked = false; $('#task-repeat').value = 'none';
   renderDaily();
 });
 
@@ -309,9 +449,10 @@ document.addEventListener('click', async (e) => {
   if (rd) { await api('/api/dopamine/' + rd.dataset.rewardDel, { method: 'DELETE' }); renderDaily(); return; }
   const hc = e.target.closest('[data-habit-check]');
   if (hc) {
-    await api('/api/habits/' + hc.dataset.habitCheck + '/check', {
+    const h = await api('/api/habits/' + hc.dataset.habitCheck + '/check', {
       method: 'POST', body: JSON.stringify({ date: state.date, checked: hc.checked }),
     });
+    if (hc.checked && h.streak === 7) celebrate('🔥 7-day streak for "' + h.name + '" — amazing!', 'streak:' + h.id + ':7');
     renderDaily();
   }
 });
@@ -412,11 +553,12 @@ async function renderMonthly() {
     const ds = state.month + '-' + String(d).padStart(2, '0');
     const list = tasks.filter((t) => t.date === ds);
     const shown = list.slice(0, 3);
-    html += `<div class="month-cell ${ds === todayStr() ? 'today' : ''}">
+    html += `<div class="month-cell ${ds === todayStr() ? 'today' : ''}" data-month-day="${ds}" role="button" tabindex="0" aria-label="${fmtShort(ds)}: ${list.length} task${list.length === 1 ? '' : 's'}">
       <div class="day-num">${d}</div>
       ${shown.map((t) => `<div class="m-task ${t.done ? 'done' : ''}">${esc(t.title)}</div>`).join('')}
       ${list.length > 3 ? `<div class="m-task">+${list.length - 3} more</div>` : ''}
       ${habitByDate[ds] ? `<div class="m-habit">✓ ${habitByDate[ds]} habit${habitByDate[ds] > 1 ? 's' : ''}</div>` : ''}
+      <div class="m-dots" aria-hidden="true">${list.slice(0, 4).map((t) => `<span class="m-dot ${t.done ? 'done' : ''}"></span>`).join('')}${list.length ? `<span class="m-count">${list.length}</span>` : ''}${habitByDate[ds] ? `<span class="m-habit-dot">✓${habitByDate[ds]}</span>` : ''}</div>
     </div>`;
   }
   $('#month-grid').innerHTML = html;
@@ -464,8 +606,25 @@ document.addEventListener('click', async (e) => {
   }
   const del = e.target.closest('[data-goal-del]');
   if (del && confirm('Delete this goal?')) {
+    const goals = await api('/api/goals');
+    const g = goals.find((x) => String(x.id) === String(del.dataset.goalDel));
     await api('/api/goals/' + del.dataset.goalDel, { method: 'DELETE' });
+    if (g) {
+      showToast('Goal deleted.', {
+        actionLabel: 'Undo',
+        onAction: async () => {
+          const restored = await api('/api/goals', { method: 'POST', body: JSON.stringify({ title: g.title, period: g.period, period_value: g.period_value, target: g.target, unit: g.unit }) });
+          if (g.current) await api('/api/goals/' + restored.id, { method: 'PUT', body: JSON.stringify({ current: g.current }) });
+          renderView(state.view);
+        },
+      });
+    }
     renderView(state.view);
+  }
+  const rd = e.target.closest('[data-repeat-del]');
+  if (rd && confirm('Stop this task repeating? The current task will also be deleted.')) {
+    await api('/api/tasks/' + rd.dataset.repeatDel, { method: 'DELETE' });
+    renderSettings();
   }
 });
 
@@ -496,7 +655,16 @@ async function renderYearly() {
 
 document.addEventListener('click', (e) => {
   const ym = e.target.closest('[data-year-month]');
-  if (ym) { state.month = ym.dataset.yearMonth; showView('monthly'); }
+  if (ym) { state.month = ym.dataset.yearMonth; showView('monthly'); return; }
+  const md = e.target.closest('[data-month-day]');
+  if (md) { state.date = md.dataset.monthDay; showView('daily'); }
+});
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-month-day]')) {
+    e.preventDefault();
+    state.date = e.target.dataset.monthDay;
+    showView('daily');
+  }
 });
 $('#year-prev').addEventListener('click', () => { state.year = String(Number(state.year) - 1); renderYearly(); });
 $('#year-next').addEventListener('click', () => { state.year = String(Number(state.year) + 1); renderYearly(); });
@@ -536,15 +704,30 @@ document.addEventListener('click', async (e) => {
   const t = e.target.closest('[data-habit-toggle]');
   if (t) {
     const checked = !t.classList.contains('checked');
-    await api('/api/habits/' + t.dataset.habitToggle + '/check', {
+    const h = await api('/api/habits/' + t.dataset.habitToggle + '/check', {
       method: 'POST', body: JSON.stringify({ date: t.dataset.habitDate, checked }),
     });
+    if (checked && h.streak === 7) celebrate('🔥 7-day streak for "' + h.name + '" — amazing!', 'streak:' + h.id + ':7');
     renderHabits();
     return;
   }
   const del = e.target.closest('[data-habit-del]');
   if (del && confirm('Delete this habit and all its check marks?')) {
+    const habits = await api('/api/habits');
+    const h = habits.find((x) => String(x.id) === String(del.dataset.habitDel));
     await api('/api/habits/' + del.dataset.habitDel, { method: 'DELETE' });
+    if (h) {
+      showToast('Habit deleted.', {
+        actionLabel: 'Undo',
+        onAction: async () => {
+          const restored = await api('/api/habits', { method: 'POST', body: JSON.stringify({ name: h.name, color: h.color }) });
+          for (const d of h.checks) {
+            await api('/api/habits/' + restored.id + '/check', { method: 'POST', body: JSON.stringify({ date: d, checked: true }) });
+          }
+          renderHabits();
+        },
+      });
+    }
     renderHabits();
   }
 });
@@ -611,14 +794,50 @@ $('#routine-form').addEventListener('submit', async (e) => {
 });
 
 /* ---------- SETTINGS ---------- */
-$('#set-theme').addEventListener('change', (e) => saveSettings({ theme: e.target.value }));
-$('#set-accent').addEventListener('change', (e) => saveSettings({ accent: e.target.value }));
+$('#set-theme').addEventListener('change', (e) => saveSettings({ theme: e.target.value, accent: themeAccent(e.target.value), accentCustom: '0' }));
+$('#set-accent').addEventListener('change', (e) => saveSettings({ accent: e.target.value, accentCustom: '1' }));
 $('#set-font').addEventListener('change', (e) => saveSettings({ fontSize: e.target.value }));
 $('#set-week').addEventListener('change', (e) => saveSettings({ startOfWeek: e.target.value }).then(() => renderView(state.view)));
 $('#set-brain').addEventListener('change', (e) => saveSettings({ showBrainDump: e.target.checked ? '1' : '0' }));
 $('#set-dopamine').addEventListener('change', (e) => saveSettings({ showDopamine: e.target.checked ? '1' : '0' }));
 $('#set-habits').addEventListener('change', (e) => saveSettings({ showHabits: e.target.checked ? '1' : '0' }));
 $('#set-low').addEventListener('change', (e) => saveSettings({ lowEnergy: e.target.checked ? '1' : '0' }));
+$('#set-reminder').addEventListener('change', async (e) => {
+  if (e.target.checked && 'Notification' in window && Notification.permission === 'default') {
+    // Only ask for notification permission when the user turns reminders on.
+    await Notification.requestPermission();
+  }
+  await saveSettings({ reminderOn: e.target.checked ? '1' : '0' });
+});
+$('#set-reminder-time').addEventListener('change', (e) => saveSettings({ reminderTime: e.target.value }));
+$('#set-celebrate').addEventListener('change', (e) => saveSettings({ celebrations: e.target.checked ? '1' : '0' }));
+
+/* ---------- REMINDER BANNER ---------- */
+$('#reminder-dismiss').addEventListener('click', () => $('#reminder-banner').classList.add('hidden'));
+
+/* ---------- FOCUS CONTROLS ---------- */
+$('#focus-task').addEventListener('change', (e) => {
+  const sel = e.target;
+  const opt = sel.options[sel.selectedIndex];
+  focus.taskId = sel.value ? Number(sel.value) : null;
+  focus.taskTitle = opt ? opt.textContent : '';
+  updateFocusDisplay();
+});
+$('#focus-start').addEventListener('click', () => {
+  if (focus.running || !focus.taskTitle) return;
+  focus.running = true;
+  focus.timer = setInterval(focusTick, 1000);
+  updateFocusDisplay();
+});
+$('#focus-pause').addEventListener('click', () => { focusStopTimer(); updateFocusDisplay(); });
+$('#focus-reset').addEventListener('click', () => {
+  focusStopTimer();
+  focus.secondsLeft = focus.mode === 'focus' ? FOCUS_SECONDS : BREAK_SECONDS;
+  $('#focus-done-msg').classList.add('hidden');
+  updateFocusDisplay();
+});
+$('#focus-mode-focus').addEventListener('click', () => focusSetMode('focus'));
+$('#focus-mode-break').addEventListener('click', () => focusSetMode('break'));
 
 $('#export-btn').addEventListener('click', async () => {
   const data = await api('/api/export');
@@ -650,12 +869,126 @@ $('#import-file').addEventListener('change', async (e) => {
 
 /* ---------- render dispatcher ---------- */
 function renderView(name) {
-  if (name === 'daily') renderDaily();
-  else if (name === 'weekly') renderWeekly();
-  else if (name === 'monthly') renderMonthly();
-  else if (name === 'yearly') renderYearly();
-  else if (name === 'habits') renderHabits();
-  else if (name === 'templates') renderTemplates();
+  if (name === 'daily') return renderDaily();
+  if (name === 'weekly') return renderWeekly();
+  if (name === 'monthly') return renderMonthly();
+  if (name === 'yearly') return renderYearly();
+  if (name === 'habits') return renderHabits();
+  if (name === 'templates') return renderTemplates();
+  if (name === 'focus') return renderFocus();
+  if (name === 'settings') return renderSettings();
+  return Promise.resolve();
+}
+
+async function renderSettings() {
+  const all = await api('/api/tasks?from=0000-01-01&to=9999-12-31');
+  const reps = all.filter((t) => t.repeat && t.repeat !== 'none' && !t.done);
+  $('#repeat-list').innerHTML = reps.map((t) => `<li>
+    <div class="task-main">
+      <span class="task-title">${esc(t.title)}</span>
+      <span class="pill repeat">🔁 ${t.repeat}</span>
+      <span class="task-meta">next: ${fmtShort(t.date)}</span>
+    </div>
+    <button class="icon-btn no-print" data-repeat-del="${t.id}" title="Stop repeating" aria-label="Stop repeating">🗑</button>
+  </li>`).join('');
+  $('#repeat-empty').classList.toggle('hidden', reps.length > 0);
+}
+
+/* ---------- Focus mode + Pomodoro timer ---------- */
+// ?focusTest=1 makes the timers 3s / 2s so the behaviour can be checked quickly.
+const FOCUS_TEST = new URLSearchParams(location.search).has('focusTest');
+const FOCUS_SECONDS = FOCUS_TEST ? 3 : 25 * 60;
+const BREAK_SECONDS = FOCUS_TEST ? 2 : 5 * 60;
+const focus = { taskId: null, taskTitle: '', mode: 'focus', secondsLeft: FOCUS_SECONDS, running: false, timer: null };
+
+function focusSessionsToday() {
+  try {
+    const all = JSON.parse(localStorage.getItem('adhd-focus-sessions') || '{}');
+    return all[todayStr()] || 0;
+  } catch (e) { return 0; }
+}
+function addFocusSession() {
+  try {
+    const all = JSON.parse(localStorage.getItem('adhd-focus-sessions') || '{}');
+    const today = todayStr();
+    all[today] = (all[today] || 0) + 1;
+    localStorage.setItem('adhd-focus-sessions', JSON.stringify(all));
+  } catch (e) { /* sessions are best-effort */ }
+}
+function fmtTimer(sec) {
+  return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+}
+function updateFocusDisplay() {
+  $('#focus-timer').textContent = fmtTimer(focus.secondsLeft);
+  $('#focus-mode-label').textContent = focus.mode === 'focus' ? 'Focus — 25 minutes' : 'Break — 5 minutes';
+  $('#focus-task-title').textContent = focus.taskTitle || 'Pick a task to focus on';
+  const n = focusSessionsToday();
+  $('#focus-sessions').textContent = n + ' focus session' + (n === 1 ? '' : 's') + ' today';
+  $('#focus-start').disabled = focus.running;
+  $('#focus-pause').disabled = !focus.running;
+  const sel = $('#focus-task');
+  if (sel && focus.taskId && sel.value !== String(focus.taskId)) sel.value = String(focus.taskId);
+}
+function focusTick() {
+  focus.secondsLeft -= 1;
+  if (focus.secondsLeft <= 0) {
+    clearInterval(focus.timer);
+    focus.running = false;
+    if (focus.mode === 'focus') {
+      addFocusSession();
+      focus.mode = 'break';
+      focus.secondsLeft = BREAK_SECONDS;
+      $('#focus-done-msg').textContent = 'Focus session done — take a 5-minute break. ☕';
+      $('#focus-done-msg').classList.remove('hidden');
+    } else {
+      focus.mode = 'focus';
+      focus.secondsLeft = FOCUS_SECONDS;
+      $('#focus-done-msg').textContent = 'Break over — ready for another focus?';
+      $('#focus-done-msg').classList.remove('hidden');
+    }
+  }
+  updateFocusDisplay();
+}
+function focusStopTimer() {
+  if (focus.timer) clearInterval(focus.timer);
+  focus.timer = null;
+  focus.running = false;
+}
+function focusSetMode(mode) {
+  focusStopTimer();
+  focus.mode = mode;
+  focus.secondsLeft = mode === 'focus' ? FOCUS_SECONDS : BREAK_SECONDS;
+  $('#focus-done-msg').classList.add('hidden');
+  updateFocusDisplay();
+}
+async function renderFocus() {
+  const tasks = await api('/api/tasks?date=' + todayStr());
+  const open = tasks.filter((t) => !t.done);
+  const sel = $('#focus-task');
+  sel.innerHTML = open.map((t) => `<option value="${t.id}">${esc(t.title)}</option>`).join('') || '<option value="">No open tasks today</option>';
+  if (!focus.taskId || !open.some((t) => String(t.id) === String(focus.taskId))) {
+    const top = open.find((t) => t.top3) || open[0];
+    focus.taskId = top ? top.id : null;
+    focus.taskTitle = top ? top.title : '';
+  }
+  updateFocusDisplay();
+}
+
+/* ---------- reminders ---------- */
+let reminderShownFor = '';
+function maybeShowReminder() {
+  const s = state.settings;
+  if (!s || s.reminderOn !== '1') return;
+  const now = new Date();
+  const hhmm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  if (hhmm !== (s.reminderTime || '09:00')) return;
+  if (reminderShownFor === todayStr()) return;
+  reminderShownFor = todayStr();
+  const banner = $('#reminder-banner');
+  if (banner) banner.classList.remove('hidden');
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try { new Notification('ADHD Planner', { body: 'Time to check your Top 3.' }); } catch (e) { /* ignore */ }
+  }
 }
 
 async function init() {
@@ -664,6 +997,14 @@ async function init() {
   await loadCategories();
   storageNote();
   showView('daily');
+  // Daily reminder: check every 20 seconds (and once now) whether it is time.
+  maybeShowReminder();
+  setInterval(maybeShowReminder, 20000);
+  // Installable app: register the service worker so the app works offline
+  // after the first visit. Silently skipped on file:// or old browsers.
+  if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
+    navigator.serviceWorker.register('sw.js').catch(() => { /* offline mode is a bonus, not a requirement */ });
+  }
 }
 
 init().catch((err) => {

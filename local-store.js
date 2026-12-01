@@ -85,6 +85,19 @@ const LocalStore = (() => {
     d.setUTCDate(d.getUTCDate() + n);
     return d.toISOString().slice(0, 10);
   }
+  // First day of the week containing dateStr ('mon' or 'sun' week start).
+  function weekStartOf(dateStr, startOfWeek) {
+    const d = new Date(dateStr + 'T00:00:00Z');
+    const day = d.getUTCDay(); // 0 Sun .. 6 Sat
+    const offset = startOfWeek === 'sun' ? day : (day + 6) % 7;
+    return addDays(dateStr, -offset);
+  }
+  // Local calendar date (YYYY-MM-DD) — never UTC. Streaks must follow the
+  // user's own clock: in Pakistan (UTC+5) a habit ticked after midnight is
+  // still "today" locally but was counted as yesterday by toISOString().
+  function localDateStr(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
   function nowStamp() {
     return new Date().toISOString().replace('T', ' ').slice(0, 19);
   }
@@ -118,6 +131,7 @@ const LocalStore = (() => {
     id: r.id, title: r.title, date: r.date, time: r.time || '',
     priority: r.priority, category: r.category,
     done: r.done === 1, top3: r.top3 === 1, notes: r.notes || '',
+    repeat: r.repeat || 'none',
     created_at: r.created_at,
   });
 
@@ -129,8 +143,8 @@ const LocalStore = (() => {
     const set = new Set(checks);
     let streak = 0;
     const cursor = new Date();
-    if (!set.has(cursor.toISOString().slice(0, 10))) cursor.setDate(cursor.getDate() - 1);
-    while (set.has(cursor.toISOString().slice(0, 10))) {
+    if (!set.has(localDateStr(cursor))) cursor.setDate(cursor.getDate() - 1);
+    while (set.has(localDateStr(cursor))) {
       streak += 1;
       cursor.setDate(cursor.getDate() - 1);
     }
@@ -153,25 +167,38 @@ const LocalStore = (() => {
   }
 
   function applyItems(st, items, date, kind) {
+    // Weekly templates spread from the first day of the week containing the
+    // chosen date (dayOffset 0 = first day of the week), so applying mid-week
+    // still lands every task inside that week.
+    const weekStart = kind === 'weekly' ? weekStartOf(date, st.settings.startOfWeek || 'mon') : date;
     const insert = (it) => {
       if (!it.title) return null;
-      const d = kind === 'weekly' ? addDays(date, Number(it.dayOffset) || 0) : date;
+      const d = kind === 'weekly' ? addDays(weekStart, Number(it.dayOffset) || 0) : date;
+      const title = String(it.title);
+      // Applying a template twice must not double the tasks.
+      if (st.tasks.some((t) => t.title === title && t.date === d)) return 'skipped';
+      let top3 = it.top3 ? 1 : 0;
+      // Never star more than 3 tasks on one day as Top 3.
+      if (top3 && st.tasks.filter((t) => t.date === d && t.top3 === 1).length >= 3) top3 = 0;
       const row = {
         id: nextIdFor(st, 'tasks'),
-        title: String(it.title), date: d, time: it.time || null,
+        title, date: d, time: it.time || null,
         priority: ['low', 'medium', 'high'].includes(it.priority) ? it.priority : 'medium',
-        category: it.category || 'General', done: 0, top3: it.top3 ? 1 : 0,
+        category: it.category || 'General', done: 0, top3,
+        repeat: it.repeat || 'none',
         notes: '', created_at: nowStamp(),
       };
       st.tasks.push(row);
       return taskRow(row);
     };
     const created = [];
+    let skipped = 0;
     for (const it of items) {
       const t = insert(it);
-      if (t) created.push(t);
+      if (t === 'skipped') skipped += 1;
+      else if (t) created.push(t);
     }
-    return { created: created.length, tasks: created };
+    return { created: created.length, skipped, tasks: created };
   }
 
   function exportData(st) {
@@ -257,11 +284,12 @@ const LocalStore = (() => {
         if (!b.date || !isValidDate(b.date)) bad('date must be YYYY-MM-DD');
         if (b.priority && !['low', 'medium', 'high'].includes(b.priority)) bad('priority must be low, medium or high');
         if (b.time && !/^\d{2}:\d{2}$/.test(b.time)) bad('time must be HH:MM');
+        if (b.repeat && !['none', 'daily', 'weekly'].includes(b.repeat)) bad('repeat must be none, daily or weekly');
         const row = {
           id: nextIdFor(st, 'tasks'), title: String(b.title).trim(), date: b.date,
           time: b.time || null, priority: b.priority || 'medium',
           category: b.category || 'General', notes: b.notes || '',
-          done: 0, top3: b.top3 ? 1 : 0, created_at: nowStamp(),
+          done: 0, top3: b.top3 ? 1 : 0, repeat: b.repeat || 'none', created_at: nowStamp(),
         };
         st.tasks.push(row);
         result = taskRow(row);
@@ -277,17 +305,35 @@ const LocalStore = (() => {
           notes: b.notes !== undefined ? b.notes : cur.notes,
           done: b.done !== undefined ? (b.done ? 1 : 0) : cur.done,
           top3: b.top3 !== undefined ? (b.top3 ? 1 : 0) : cur.top3,
+          repeat: b.repeat !== undefined ? b.repeat : (cur.repeat || 'none'),
         };
         if (!next.title) bad('title is required');
         if (!isValidDate(next.date)) bad('date must be YYYY-MM-DD');
         if (!['low', 'medium', 'high'].includes(next.priority)) bad('priority must be low, medium or high');
         if (next.time && !/^\d{2}:\d{2}$/.test(next.time)) bad('time must be HH:MM');
+        if (!['none', 'daily', 'weekly'].includes(next.repeat)) bad('repeat must be none, daily or weekly');
         Object.assign(cur, next);
         result = taskRow(cur);
       } else if (method === 'POST' && id && parts[3] === 'toggle') {
         const cur = byId(st.tasks, id, 'task');
+        const wasDone = cur.done === 1;
         cur.done = 1 - cur.done;
-        result = taskRow(cur);
+        let nextTask = null;
+        // Recurring task finished: create the next occurrence (daily = tomorrow,
+        // weekly = same day next week). Only when ticking done, never when unticking.
+        if (!wasDone && (cur.repeat === 'daily' || cur.repeat === 'weekly')) {
+          const nextDate = addDays(cur.date, cur.repeat === 'daily' ? 1 : 7);
+          if (!st.tasks.some((t) => t.title === cur.title && t.date === nextDate)) {
+            const row = {
+              id: nextIdFor(st, 'tasks'), title: cur.title, date: nextDate,
+              time: cur.time, priority: cur.priority, category: cur.category,
+              notes: cur.notes || '', done: 0, top3: 0, repeat: cur.repeat, created_at: nowStamp(),
+            };
+            st.tasks.push(row);
+            nextTask = taskRow(row);
+          }
+        }
+        result = { ...taskRow(cur), nextTask };
       } else if (method === 'DELETE' && id) {
         const i = st.tasks.findIndex((t) => t.id === Number(id));
         if (i < 0) notFound('task');
@@ -569,7 +615,7 @@ const LocalStore = (() => {
         result = { ...st.settings };
       } else if (method === 'PUT') {
         const b = body || {};
-        const allowed = ['theme', 'accent', 'fontSize', 'startOfWeek', 'showBrainDump', 'showDopamine', 'showHabits', 'lowEnergy'];
+        const allowed = ['theme', 'accent', 'accentCustom', 'fontSize', 'startOfWeek', 'showBrainDump', 'showDopamine', 'showHabits', 'lowEnergy', 'reminderOn', 'reminderTime', 'celebrations'];
         const invalid = [];
         for (const [key, value] of Object.entries(b)) {
           if (!allowed.includes(key)) { invalid.push(key); continue; }
@@ -577,7 +623,8 @@ const LocalStore = (() => {
           if (key === 'fontSize' && !['normal', 'large'].includes(value)) { invalid.push(key); continue; }
           if (key === 'startOfWeek' && !['mon', 'sun'].includes(value)) { invalid.push(key); continue; }
           if (key === 'accent' && !/^#[0-9a-fA-F]{6}$/.test(value)) { invalid.push(key); continue; }
-          if (['showBrainDump', 'showDopamine', 'showHabits', 'lowEnergy'].includes(key) && !['0', '1'].includes(String(value))) { invalid.push(key); continue; }
+          if (key === 'reminderTime' && !/^\d{2}:\d{2}$/.test(value)) { invalid.push(key); continue; }
+          if (['showBrainDump', 'showDopamine', 'showHabits', 'lowEnergy', 'accentCustom', 'reminderOn', 'celebrations'].includes(key) && !['0', '1'].includes(String(value))) { invalid.push(key); continue; }
           st.settings[key] = String(value);
         }
         if (invalid.length) bad('invalid setting(s): ' + invalid.join(', '));
@@ -596,7 +643,7 @@ const LocalStore = (() => {
         const data = body || {};
         if (data.app !== 'adhd-planner-app' || !Array.isArray(data.tasks)) bad('not a valid ADHD Planner export file');
         const counts = {};
-        counts.tasks = importTable(st, 'tasks', data.tasks, ['id', 'title', 'date', 'time', 'priority', 'category', 'done', 'top3', 'notes', 'created_at'], (r) => r.id);
+        counts.tasks = importTable(st, 'tasks', data.tasks, ['id', 'title', 'date', 'time', 'priority', 'category', 'done', 'top3', 'notes', 'repeat', 'created_at'], (r) => r.id);
         counts.brain_dump = importTable(st, 'brain_dump', data.brain_dump, ['id', 'text', 'done', 'created_at'], (r) => r.id);
         counts.dopamine = importTable(st, 'dopamine', data.dopamine, ['id', 'text', 'created_at'], (r) => r.id);
         counts.habits = importTable(st, 'habits', data.habits, ['id', 'name', 'color', 'created_at'], (r) => r.id);
