@@ -299,7 +299,7 @@
     </div>
     <div class="card">
       <h3>💾 Your Data</h3>
-      <p class="hint">Your data lives on this server only. Export a backup any time.</p>
+      <p class="hint">Your data stays on your own device (or your server, if you run one). Export a backup any time.</p>
       <button id="export-btn" class="btn" type="button">⬇ Export my data (JSON)</button>
       <label class="btn file-btn" for="import-file">⬆ Import data (JSON)</label>
       <input id="import-file" type="file" accept=".json,application/json" class="hidden">
@@ -312,8 +312,11 @@
 
 <footer class="app-footer no-print">
   <p>ADHD Planner — free for everyone. No account, no payment, no tracking. Made with care.</p>
+  <p id="storage-note"></p>
 </footer>
 
+<script src="seed-data.js"></script>
+<script src="local-store.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

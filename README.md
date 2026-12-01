@@ -2,6 +2,16 @@
 
 A free planner made for ADHD brains: **daily, weekly, monthly and yearly** planning, a **habit tracker**, **one-click templates**, and **full customisation**. No account, no sign-up, no payment, no tracking. Your data stays on your own server.
 
+## 📱 Use It on Your Phone — Free Public Link
+
+**https://saad-khan-001.github.io/adhd-planner-app/**
+
+Just open the link on any phone — no install, no account, no payment. It is the same planner (daily, weekly, monthly, yearly, habits, templates, print), but it runs fully on your phone: your plans are saved on your own phone only (in the browser), and nothing is sent to any server.
+
+- Your data stays on your phone. If you clear your browser data, your plans are gone — so use **Settings → Export my data** for a backup.
+- The same backup file (JSON) also works in the full server version below, and the other way round.
+- To run the full version with a shared database on a computer, see "How to Run" below.
+
 ## Features
 
 ### 📅 Daily Planner
@@ -151,11 +161,16 @@ adhd-planner-app/
 │   ├── db.js            # SQLite schema + built-in templates + seeds
 │   ├── app.js           # Express app + all REST routes
 │   └── tests/
-│       └── api.test.js  # automated tests (node --test)
+│       ├── api.test.js  # automated tests (node --test)
+│       └── static-fallback.test.js  # no-server (localStorage) tests
+├── scripts/
+│   └── generate-seed-data.js  # regenerates public/seed-data.js from server/db.js
 ├── public/
 │   ├── index.html       # all planner views
 │   ├── styles.css       # themes + responsive + @media print
-│   └── app.js           # frontend logic
+│   ├── app.js           # frontend logic (server API, or local storage when offline)
+│   ├── local-store.js   # on-device storage: same API, saved in localStorage
+│   └── seed-data.js     # built-in templates + seeds (generated from server/db.js)
 ├── data/                # SQLite database (created on first run)
 ├── README.md
 └── LICENSE              # MIT

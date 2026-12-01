@@ -11,14 +11,43 @@ function esc(s) {
   }[c]));
 }
 
+/* ---------- server or on-device storage ----------
+   Try the Express API first (normal computer use, unchanged).
+   When it is not reachable — e.g. the free public link on GitHub Pages —
+   use LocalStore (public/local-store.js), which saves each person's plans
+   on their own phone in localStorage, with the same data shape. */
+const modePromise = (async () => {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
+    const res = await fetch('/api/health', { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (res.ok) return 'server';
+  } catch (e) { /* no server — fall back to on-device storage */ }
+  return 'local';
+})();
+
 async function api(path, opts) {
-  const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' },
-    ...(opts || {}),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || ('Request failed: ' + res.status));
-  return data;
+  const mode = await modePromise;
+  if (mode === 'server') {
+    const res = await fetch(path, {
+      headers: { 'Content-Type': 'application/json' },
+      ...(opts || {}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('Request failed: ' + res.status));
+    return data;
+  }
+  return LocalStore.request(path, opts);
+}
+
+async function storageNote() {
+  const mode = await modePromise;
+  const el = document.querySelector('#storage-note');
+  if (!el) return;
+  el.textContent = mode === 'server'
+    ? '💾 Saved on your server.'
+    : '📱 Saved on this device — your plans stay on your phone.';
 }
 
 /* ---------- dates ---------- */
@@ -591,7 +620,17 @@ $('#set-dopamine').addEventListener('change', (e) => saveSettings({ showDopamine
 $('#set-habits').addEventListener('change', (e) => saveSettings({ showHabits: e.target.checked ? '1' : '0' }));
 $('#set-low').addEventListener('change', (e) => saveSettings({ lowEnergy: e.target.checked ? '1' : '0' }));
 
-$('#export-btn').addEventListener('click', () => { window.location.href = '/api/export'; });
+$('#export-btn').addEventListener('click', async () => {
+  const data = await api('/api/export');
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'adhd-planner-export.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
 $('#import-file').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -623,6 +662,7 @@ async function init() {
   const settings = await api('/api/settings');
   applySettings(settings);
   await loadCategories();
+  storageNote();
   showView('daily');
 }
 
