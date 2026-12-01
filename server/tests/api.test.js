@@ -313,3 +313,179 @@ test('print stylesheet: @media print rules exist in styles.css', async () => {
   assert.ok(css.includes('.no-print'), 'screen-only controls must be hidden in print');
   assert.ok(css.includes('textarea'), 'form fields must print as white writing boxes');
 });
+
+function localDate(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function addDays(dateStr, n) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return localDate(new Date(y, m - 1, d + n));
+}
+
+test('categories: seven seeded including Weekly Reset', async () => {
+  const list = await req('/api/categories');
+  assert.ok(list.body.length >= 7);
+  assert.ok(list.body.some((c) => c.name === 'Weekly Reset'));
+});
+
+test('tasks: notes can be added and edited', async () => {
+  const created = await req('/api/tasks', {
+    method: 'POST', body: JSON.stringify({ title: 'Notes task', date: today, notes: 'Call before noon' }),
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.notes, 'Call before noon');
+  const edited = await req('/api/tasks/' + created.body.id, { method: 'PUT', body: JSON.stringify({ notes: 'Call after lunch' }) });
+  assert.equal(edited.body.notes, 'Call after lunch');
+  await req('/api/tasks/' + created.body.id, { method: 'DELETE' });
+});
+
+test('templates: applying twice does not double tasks, and Top 3 is capped at 3', async () => {
+  const list = await req('/api/templates');
+  const focus = list.body.find((t) => t.name === 'ADHD Daily Focus');
+  const day = '2026-12-15';
+  const first = await req('/api/templates/' + focus.id + '/apply', { method: 'POST', body: JSON.stringify({ date: day }) });
+  assert.equal(first.body.created, 10);
+  const second = await req('/api/templates/' + focus.id + '/apply', { method: 'POST', body: JSON.stringify({ date: day }) });
+  assert.equal(second.body.created, 0, 'second apply must skip tasks that already exist');
+  assert.equal(second.body.skipped, 10);
+  const tasks = await req('/api/tasks?date=' + day);
+  const top3 = tasks.body.filter((t) => t.top3);
+  assert.equal(top3.length, 3, 'ADHD Daily Focus must star exactly 3 tasks, not 4');
+});
+
+test('templates: Weekly Reset fills the reset checklist', async () => {
+  const list = await req('/api/templates');
+  const reset = list.body.find((t) => t.name === 'Weekly Reset');
+  const applied = await req('/api/templates/' + reset.id + '/apply', { method: 'POST', body: JSON.stringify({ date: '2026-12-07' }) });
+  assert.ok(applied.body.created >= 8);
+  const week = await req('/api/tasks?from=2026-12-07&to=2026-12-13');
+  const resetTasks = week.body.filter((t) => t.category === 'Weekly Reset');
+  assert.ok(resetTasks.length >= 8, 'reset tasks must carry the Weekly Reset category so the checklist fills');
+});
+
+test('templates: Weekly Reset applied mid-week still lands inside that week', async () => {
+  const list = await req('/api/templates');
+  const reset = list.body.find((t) => t.name === 'Weekly Reset');
+  // Wednesday 2026-12-16 is mid-week; offsets must anchor to Monday 2026-12-14.
+  const applied = await req('/api/templates/' + reset.id + '/apply', { method: 'POST', body: JSON.stringify({ date: '2026-12-16' }) });
+  assert.ok(applied.body.created >= 8);
+  const week = await req('/api/tasks?from=2026-12-14&to=2026-12-20');
+  const resetTasks = week.body.filter((t) => t.category === 'Weekly Reset');
+  assert.ok(resetTasks.length >= 8, 'all 8 reset tasks must land inside the week, none next week');
+  assert.ok(resetTasks.some((t) => t.date === '2026-12-20'), 'the Sunday item must land on Sunday of the same week');
+});
+
+test('tasks: repeating tasks create the next occurrence', async () => {
+  const day = '2026-12-15';
+  const daily = await req('/api/tasks', {
+    method: 'POST', body: JSON.stringify({ title: 'Daily repeat task', date: day, repeat: 'daily' }),
+  });
+  assert.equal(daily.body.repeat, 'daily');
+  const badRepeat = await req('/api/tasks', {
+    method: 'POST', body: JSON.stringify({ title: 'Bad repeat', date: day, repeat: 'monthly' }),
+  });
+  assert.equal(badRepeat.status, 400);
+
+  const toggled = await req('/api/tasks/' + daily.body.id + '/toggle', { method: 'POST' });
+  assert.equal(toggled.body.done, true);
+  assert.ok(toggled.body.nextTask, 'finishing a daily task must create the next one');
+  assert.equal(toggled.body.nextTask.date, addDays(day, 1));
+  assert.equal(toggled.body.nextTask.repeat, 'daily');
+
+  // Toggling the new one creates the day after, not a duplicate of tomorrow.
+  const toggled2 = await req('/api/tasks/' + toggled.body.nextTask.id + '/toggle', { method: 'POST' });
+  assert.equal(toggled2.body.nextTask.date, addDays(day, 2));
+  const tomorrowTasks = await req('/api/tasks?date=' + addDays(day, 1));
+  assert.equal(tomorrowTasks.body.filter((t) => t.title === 'Daily repeat task').length, 1);
+
+  // Weekly: next occurrence is 7 days later.
+  const weekly = await req('/api/tasks', {
+    method: 'POST', body: JSON.stringify({ title: 'Weekly repeat task', date: day, repeat: 'weekly' }),
+  });
+  const wt = await req('/api/tasks/' + weekly.body.id + '/toggle', { method: 'POST' });
+  assert.equal(wt.body.nextTask.date, addDays(day, 7));
+
+  // Unticking does not create another occurrence.
+  const unticked = await req('/api/tasks/' + weekly.body.id + '/toggle', { method: 'POST' });
+  assert.equal(unticked.body.done, false);
+  assert.equal(unticked.body.nextTask, null);
+});
+
+test('habits: streak uses local dates (yesterday + today = 2)', async () => {
+  const created = await req('/api/habits', { method: 'POST', body: JSON.stringify({ name: 'Local streak habit', color: '#2e9e6b' }) });
+  const id = created.body.id;
+  const localToday = localDate(new Date());
+  const localYesterday = addDays(localToday, -1);
+  await req('/api/habits/' + id + '/check', { method: 'POST', body: JSON.stringify({ date: localYesterday, checked: true }) });
+  const checked = await req('/api/habits/' + id + '/check', { method: 'POST', body: JSON.stringify({ date: localToday, checked: true }) });
+  assert.equal(checked.body.streak, 2);
+  await req('/api/habits/' + id, { method: 'DELETE' });
+});
+
+test('settings: reminder and celebration defaults and validation', async () => {
+  const s = await req('/api/settings');
+  assert.equal(s.body.reminderOn, '0');
+  assert.equal(s.body.reminderTime, '09:00');
+  assert.equal(s.body.celebrations, '1');
+  const updated = await req('/api/settings', { method: 'PUT', body: JSON.stringify({ reminderOn: '1', reminderTime: '07:30', celebrations: '0' }) });
+  assert.equal(updated.body.reminderOn, '1');
+  assert.equal(updated.body.reminderTime, '07:30');
+  assert.equal(updated.body.celebrations, '0');
+  const badTime = await req('/api/settings', { method: 'PUT', body: JSON.stringify({ reminderTime: '9am' }) });
+  assert.equal(badTime.status, 400);
+  const badOn = await req('/api/settings', { method: 'PUT', body: JSON.stringify({ reminderOn: 'yes' }) });
+  assert.equal(badOn.status, 400);
+  await req('/api/settings', { method: 'PUT', body: JSON.stringify({ reminderOn: '0', reminderTime: '09:00', celebrations: '1' }) });
+});
+
+test('frontend: focus view, reminder UI, repeat field, undo/celebration wiring and PWA files', async () => {
+  const res = await fetch(base + '/');
+  const html = await res.text();
+  assert.ok(html.includes('id="view-focus"'), 'missing Focus view');
+  assert.ok(html.includes('id="focus-timer"'), 'missing focus timer');
+  assert.ok(html.includes('id="reminder-banner"'), 'missing reminder banner');
+  assert.ok(html.includes('id="task-repeat"'), 'missing repeat select on the task form');
+  assert.ok(html.includes('id="set-reminder"'), 'missing reminder setting');
+  assert.ok(html.includes('id="set-celebrate"'), 'missing celebrations setting');
+  assert.ok(html.includes('id="repeat-list"'), 'missing repeating-tasks list');
+  assert.ok(html.includes('id="toast-wrap"'), 'missing toast container for undo/errors');
+  assert.ok(html.includes('rel="manifest"'), 'missing PWA manifest link');
+  assert.ok(html.includes('rel="apple-touch-icon"'), 'missing apple touch icon');
+
+  const manifest = await fetch(base + '/manifest.json');
+  assert.equal(manifest.status, 200);
+  const manifestJson = await manifest.json();
+  assert.equal(manifestJson.name, 'ADHD Planner');
+  assert.equal(manifestJson.display, 'standalone');
+
+  const sw = await fetch(base + '/sw.js');
+  assert.equal(sw.status, 200);
+  assert.ok((await sw.text()).includes('adhd-planner-v1'), 'service worker must define its cache');
+
+  const favicon = await fetch(base + '/favicon.svg');
+  assert.equal(favicon.status, 200);
+  const sitemap = await fetch(base + '/sitemap.xml');
+  assert.equal(sitemap.status, 200);
+  assert.ok((await sitemap.text()).includes('https://saad-khan-001.github.io/adhd-planner-app/'));
+  const icon = await fetch(base + '/icons/icon.svg');
+  assert.equal(icon.status, 200);
+
+  const appJs = await fetch(base + '/app.js');
+  const js = await appJs.text();
+  assert.ok(js.includes('showErrorToast'), 'api failures must show an error toast');
+  assert.ok(js.includes('celebrate('), 'celebration helper must exist');
+  assert.ok(js.includes('maybeShowReminder'), 'reminder checker must exist');
+  assert.ok(js.includes('focusTick'), 'pomodoro timer must exist');
+  assert.ok(js.includes('Undo'), 'delete handlers must offer Undo');
+});
+
+test('frontend: monthly dots, 44px touch targets, confetti and toast styles', async () => {
+  const res = await fetch(base + '/styles.css');
+  const css = await res.text();
+  assert.ok(css.includes('.m-dots'), 'monthly dots must exist for small screens');
+  assert.ok(css.includes('max-width: 759px'), 'mobile month cells must switch to dots');
+  assert.ok(css.includes('min-height: 44px'), 'touch targets must be at least 44px');
+  assert.ok(css.includes('.confetti'), 'confetti styles must exist');
+  assert.ok(css.includes('.toast'), 'toast styles must exist');
+  assert.ok(css.includes('.focus-timer'), 'focus timer styles must exist');
+});

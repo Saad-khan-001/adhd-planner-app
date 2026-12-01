@@ -17,11 +17,33 @@ Just open the link on any phone — no install, no account, no payment. It is th
 ### 📅 Daily Planner
 - Add, edit, delete and tick off tasks with times, priorities and categories
 - Time-blocking (each task can have a time)
+- **Task notes** — every task can have a short note (shown under the title, editable)
+- **Repeating tasks** — set a task to repeat Daily or Weekly; finishing one creates the next one automatically. See them all in Settings → Repeating Tasks, where you can stop any of them.
 - **Top 3 Today** — star up to 3 tasks; the day is built around them
 - **Brain Dump** — a quick-capture box for everything on your mind; turn any idea into a task with one click
 - **Dopamine Menu** — a list of small rewards to pick after a focus block
 - **Low-Energy Day mode** — a gentle day: fewer tasks, kind wording, rest is allowed
 - Progress bar: "X of Y tasks done"
+- **Undo delete** — after deleting a task, habit or goal, an Undo button appears for a few seconds to bring it back. If saving ever fails, a clear error message appears on screen instead of failing silently.
+
+### 🎯 Focus Mode + Pomodoro Timer
+- A **Focus** tab: pick one task and see only that task, big on screen
+- **25-minute focus timer** and **5-minute break timer** (Start / Pause / Reset)
+- Counts your completed focus sessions for the day
+- A ▶ button on every task opens Focus mode with that task
+
+### ⏰ Daily Reminder
+- Settings → Daily Reminder: pick a time (e.g. 9:00 AM). When the app is open at that time, it shows a clear reminder ("Time to check your Top 3") and a browser notification, if you allowed notifications.
+- Notification permission is only asked when you turn reminders on.
+- **Honest limit:** reminders need the app open in your browser (or installed on your Home Screen). A web page cannot wake up a phone that is off or closed.
+
+### 🎉 Celebrations
+- When you finish all your Top 3 tasks, or reach a **7-day habit streak**, the app shows a small confetti burst and a kind message ("You finished your Top 3 — well done!").
+- Turn celebrations off in Settings → Show / Hide Sections.
+
+### 📲 Installable App (PWA)
+- The app can be **installed on your phone's Home Screen** (browser menu → "Add to Home screen" / "Install app") and works **offline after the first visit** — the service worker caches all app files.
+- No app store, no account, no payment.
 
 ### 🗓️ Weekly Planner
 - Week view (Monday–Sunday, or Sunday start if you choose) with tasks on each day
@@ -56,12 +78,13 @@ Six built-in templates for different ADHD needs — applying one fills that day 
 Save your own routine (a list of tasks) and apply it to any day.
 
 ### 🎨 Fully Customisable
-- 4 themes: Calm, Focus, Warm, Dark — plus your own accent colour
+- 4 themes: Calm, Focus, Warm, Dark — each with its own accent colour, plus your own accent colour
 - Add, edit and delete task categories (each with its own colour)
 - Text size: Normal or Large
 - Week starts on Monday or Sunday
 - Show or hide sections: Brain Dump, Dopamine Menu, Today's Habits
 - Low-Energy Day mode on/off
+- Celebrations on/off, daily reminder time
 - All settings are saved on the server and stay after restart
 
 ### 💾 Data — Export & Import

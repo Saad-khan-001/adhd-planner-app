@@ -22,6 +22,22 @@ function addDays(dateStr, n) {
   return d.toISOString().slice(0, 10);
 }
 
+// First day of the week containing dateStr ('mon' or 'sun' week start).
+function weekStartOf(dateStr, startOfWeek) {
+  const d = new Date(dateStr + 'T00:00:00Z');
+  const day = d.getUTCDay(); // 0 Sun .. 6 Sat
+  const offset = startOfWeek === 'sun' ? day : (day + 6) % 7;
+  return addDays(dateStr, -offset);
+}
+
+// Local calendar date (YYYY-MM-DD) for a Date — never UTC. Streaks and
+// "today" must follow the user's own clock, not UTC (in Pakistan, UTC+5,
+// a habit ticked after midnight is still "today" locally but was counted
+// as yesterday by toISOString()).
+function localDateStr(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
 function createApp(db) {
   const app = express();
   app.use(express.json({ limit: '5mb' }));
@@ -34,8 +50,15 @@ function createApp(db) {
     id: r.id, title: r.title, date: r.date, time: r.time || '',
     priority: r.priority, category: r.category,
     done: r.done === 1, top3: r.top3 === 1, notes: r.notes || '',
+    repeat: r.repeat || 'none',
     created_at: r.created_at,
   });
+
+  // Applying a template twice must not double the tasks: skip a task whose
+  // title already exists on that date. And never star more than 3 tasks on
+  // one day as Top 3 (checks see rows inserted earlier in the same transaction).
+  const taskExistsOn = (title, date) => db.prepare('SELECT 1 FROM tasks WHERE title = ? AND date = ?').get(title, date);
+  const top3CountOn = (date) => db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE date = ? AND top3 = 1').get(date).n;
 
   const habitWithChecks = (h, from, to) => {
     const checks = db.prepare(
@@ -43,10 +66,11 @@ function createApp(db) {
     ).all(h.id, from || '0000-01-01', to || '9999-12-31').map((r) => r.date);
     const set = new Set(checks);
     // Streak: consecutive checked days ending today (or yesterday if today not yet checked).
+    // Uses LOCAL dates: a habit ticked at 00:30 in Pakistan is "today", not yesterday (UTC).
     let streak = 0;
     const cursor = new Date();
-    if (!set.has(cursor.toISOString().slice(0, 10))) cursor.setDate(cursor.getDate() - 1);
-    while (set.has(cursor.toISOString().slice(0, 10))) {
+    if (!set.has(localDateStr(cursor))) cursor.setDate(cursor.getDate() - 1);
+    while (set.has(localDateStr(cursor))) {
       streak += 1;
       cursor.setDate(cursor.getDate() - 1);
     }
@@ -75,14 +99,15 @@ function createApp(db) {
   });
 
   app.post('/api/tasks', (req, res) => {
-    const { title, date, time, priority, category, notes, top3 } = req.body || {};
+    const { title, date, time, priority, category, notes, top3, repeat } = req.body || {};
     if (!title || !String(title).trim()) return sendErr(res, 400, 'title is required');
     if (!date || !isValidDate(date)) return sendErr(res, 400, 'date must be YYYY-MM-DD');
     if (priority && !['low', 'medium', 'high'].includes(priority)) return sendErr(res, 400, 'priority must be low, medium or high');
     if (time && !/^\d{2}:\d{2}$/.test(time)) return sendErr(res, 400, 'time must be HH:MM');
+    if (repeat && !['none', 'daily', 'weekly'].includes(repeat)) return sendErr(res, 400, 'repeat must be none, daily or weekly');
     const info = db.prepare(
-      'INSERT INTO tasks (title, date, time, priority, category, notes, top3) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(String(title).trim(), date, time || null, priority || 'medium', category || 'General', notes || '', top3 ? 1 : 0);
+      'INSERT INTO tasks (title, date, time, priority, category, notes, top3, repeat) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(String(title).trim(), date, time || null, priority || 'medium', category || 'General', notes || '', top3 ? 1 : 0, repeat || 'none');
     res.status(201).json(taskRow(db.prepare('SELECT * FROM tasks WHERE id = ?').get(info.lastInsertRowid)));
   });
 
@@ -100,13 +125,15 @@ function createApp(db) {
       notes: b.notes !== undefined ? b.notes : cur.notes,
       done: b.done !== undefined ? (b.done ? 1 : 0) : cur.done,
       top3: b.top3 !== undefined ? (b.top3 ? 1 : 0) : cur.top3,
+      repeat: b.repeat !== undefined ? b.repeat : (cur.repeat || 'none'),
     };
     if (!next.title) return sendErr(res, 400, 'title is required');
     if (!isValidDate(next.date)) return sendErr(res, 400, 'date must be YYYY-MM-DD');
     if (!['low', 'medium', 'high'].includes(next.priority)) return sendErr(res, 400, 'priority must be low, medium or high');
     if (next.time && !/^\d{2}:\d{2}$/.test(next.time)) return sendErr(res, 400, 'time must be HH:MM');
-    db.prepare('UPDATE tasks SET title=?, date=?, time=?, priority=?, category=?, notes=?, done=?, top3=? WHERE id=?')
-      .run(next.title, next.date, next.time, next.priority, next.category, next.notes, next.done, next.top3, id);
+    if (!['none', 'daily', 'weekly'].includes(next.repeat)) return sendErr(res, 400, 'repeat must be none, daily or weekly');
+    db.prepare('UPDATE tasks SET title=?, date=?, time=?, priority=?, category=?, notes=?, done=?, top3=?, repeat=? WHERE id=?')
+      .run(next.title, next.date, next.time, next.priority, next.category, next.notes, next.done, next.top3, next.repeat, id);
     res.json(taskRow(db.prepare('SELECT * FROM tasks WHERE id = ?').get(id)));
   });
 
@@ -114,8 +141,22 @@ function createApp(db) {
     const id = Number(req.params.id);
     const cur = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
     if (!cur) return sendErr(res, 404, 'task not found');
+    const wasDone = cur.done === 1;
     db.prepare('UPDATE tasks SET done = 1 - done WHERE id = ?').run(id);
-    res.json(taskRow(db.prepare('SELECT * FROM tasks WHERE id = ?').get(id)));
+    const updated = taskRow(db.prepare('SELECT * FROM tasks WHERE id = ?').get(id));
+    // Recurring task finished: create the next occurrence (daily = tomorrow,
+    // weekly = same day next week). Only when ticking done, never when unticking.
+    let nextTask = null;
+    if (!wasDone && (cur.repeat === 'daily' || cur.repeat === 'weekly')) {
+      const nextDate = addDays(cur.date, cur.repeat === 'daily' ? 1 : 7);
+      if (!taskExistsOn(cur.title, nextDate)) {
+        const info = db.prepare(
+          'INSERT INTO tasks (title, date, time, priority, category, notes, top3, repeat) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(cur.title, nextDate, cur.time, cur.priority, cur.category, cur.notes || '', 0, cur.repeat);
+        nextTask = taskRow(db.prepare('SELECT * FROM tasks WHERE id = ?').get(info.lastInsertRowid));
+      }
+    }
+    res.json({ ...updated, nextTask });
   });
 
   app.delete('/api/tasks/:id', (req, res) => {
@@ -355,20 +396,30 @@ function createApp(db) {
       'INSERT INTO tasks (title, date, time, priority, category, top3) VALUES (?, ?, ?, ?, ?, ?)'
     );
     const created = [];
+    let skipped = 0;
+    // Weekly templates spread from the first day of the week containing the
+    // chosen date (dayOffset 0 = first day of the week), so applying mid-week
+    // still lands every task inside that week.
+    const startOfWeek = (db.prepare("SELECT value FROM settings WHERE key = 'startOfWeek'").get() || {}).value || 'mon';
+    const weekStart = cur.kind === 'weekly' ? weekStartOf(date, startOfWeek) : date;
     const run = db.transaction(() => {
       for (const it of items) {
         if (!it.title) continue;
-        const d = cur.kind === 'weekly' ? addDays(date, Number(it.dayOffset) || 0) : date;
+        const d = cur.kind === 'weekly' ? addDays(weekStart, Number(it.dayOffset) || 0) : date;
+        const title = String(it.title);
+        if (taskExistsOn(title, d)) { skipped += 1; continue; }
+        let top3 = it.top3 ? 1 : 0;
+        if (top3 && top3CountOn(d) >= 3) top3 = 0;
         const info = insert.run(
-          String(it.title), d, it.time || null,
+          title, d, it.time || null,
           ['low', 'medium', 'high'].includes(it.priority) ? it.priority : 'medium',
-          it.category || 'General', it.top3 ? 1 : 0
+          it.category || 'General', top3
         );
         created.push(taskRow(db.prepare('SELECT * FROM tasks WHERE id = ?').get(info.lastInsertRowid)));
       }
     });
     run();
-    res.status(201).json({ created: created.length, tasks: created });
+    res.status(201).json({ created: created.length, skipped, tasks: created });
   });
 
   /* ---------- categories ---------- */
@@ -434,17 +485,22 @@ function createApp(db) {
     const items = JSON.parse(cur.items || '[]');
     const insert = db.prepare('INSERT INTO tasks (title, date, time, priority, category, top3) VALUES (?, ?, ?, ?, ?, ?)');
     const created = [];
+    let skipped = 0;
     const run = db.transaction(() => {
       for (const it of items) {
         if (!it.title) continue;
-        const info = insert.run(String(it.title), date, it.time || null,
+        const title = String(it.title);
+        if (taskExistsOn(title, date)) { skipped += 1; continue; }
+        let top3 = it.top3 ? 1 : 0;
+        if (top3 && top3CountOn(date) >= 3) top3 = 0;
+        const info = insert.run(title, date, it.time || null,
           ['low', 'medium', 'high'].includes(it.priority) ? it.priority : 'medium',
-          it.category || 'General', it.top3 ? 1 : 0);
+          it.category || 'General', top3);
         created.push(taskRow(db.prepare('SELECT * FROM tasks WHERE id = ?').get(info.lastInsertRowid)));
       }
     });
     run();
-    res.status(201).json({ created: created.length, tasks: created });
+    res.status(201).json({ created: created.length, skipped, tasks: created });
   });
 
   /* ---------- settings ---------- */
@@ -457,7 +513,7 @@ function createApp(db) {
 
   app.put('/api/settings', (req, res) => {
     const b = req.body || {};
-    const allowed = ['theme', 'accent', 'fontSize', 'startOfWeek', 'showBrainDump', 'showDopamine', 'showHabits', 'lowEnergy'];
+    const allowed = ['theme', 'accent', 'accentCustom', 'fontSize', 'startOfWeek', 'showBrainDump', 'showDopamine', 'showHabits', 'lowEnergy', 'reminderOn', 'reminderTime', 'celebrations'];
     const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
     const bad = [];
     for (const [key, value] of Object.entries(b)) {
@@ -466,7 +522,8 @@ function createApp(db) {
       if (key === 'fontSize' && !['normal', 'large'].includes(value)) { bad.push(key); continue; }
       if (key === 'startOfWeek' && !['mon', 'sun'].includes(value)) { bad.push(key); continue; }
       if (key === 'accent' && !/^#[0-9a-fA-F]{6}$/.test(value)) { bad.push(key); continue; }
-      if (['showBrainDump', 'showDopamine', 'showHabits', 'lowEnergy'].includes(key) && !['0', '1'].includes(String(value))) { bad.push(key); continue; }
+      if (key === 'reminderTime' && !/^\d{2}:\d{2}$/.test(value)) { bad.push(key); continue; }
+      if (['showBrainDump', 'showDopamine', 'showHabits', 'lowEnergy', 'accentCustom', 'reminderOn', 'celebrations'].includes(key) && !['0', '1'].includes(String(value))) { bad.push(key); continue; }
       upsert.run(key, String(value));
     }
     if (bad.length) return sendErr(res, 400, 'invalid setting(s): ' + bad.join(', '));
@@ -516,7 +573,7 @@ function createApp(db) {
     };
     const run = db.transaction(() => {
       const counts = {};
-      counts.tasks = importTable('tasks', data.tasks, ['id', 'title', 'date', 'time', 'priority', 'category', 'done', 'top3', 'notes', 'created_at']);
+      counts.tasks = importTable('tasks', data.tasks, ['id', 'title', 'date', 'time', 'priority', 'category', 'done', 'top3', 'notes', 'repeat', 'created_at']);
       counts.brain_dump = importTable('brain_dump', data.brain_dump, ['id', 'text', 'done', 'created_at']);
       counts.dopamine = importTable('dopamine', data.dopamine, ['id', 'text', 'created_at']);
       counts.habits = importTable('habits', data.habits, ['id', 'name', 'color', 'created_at']);

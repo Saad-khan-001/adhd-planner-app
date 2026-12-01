@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ADHD Planner — Free Daily, Weekly, Monthly &amp; Yearly Planner</title>
 <meta name="description" content="A free ADHD planner: daily, weekly, monthly and yearly plans, habit tracker, templates and full customisation. No account, no payment.">
+<meta name="theme-color" content="#2e7d6b">
+<meta property="og:title" content="ADHD Planner — Free Daily, Weekly, Monthly &amp; Yearly Planner">
+<meta property="og:description" content="A free ADHD planner: daily, weekly, monthly and yearly plans, habit tracker, templates and full customisation. No account, no payment.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://saad-khan-001.github.io/adhd-planner-app/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon.svg">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -18,6 +26,7 @@
   </div>
   <nav class="tabs" aria-label="Planner views">
     <button class="tab active" data-view="daily">Daily</button>
+    <button class="tab" data-view="focus">Focus</button>
     <button class="tab" data-view="weekly">Weekly</button>
     <button class="tab" data-view="monthly">Monthly</button>
     <button class="tab" data-view="yearly">Yearly</button>
@@ -26,6 +35,9 @@
     <button class="tab" data-view="settings">Settings</button>
   </nav>
 </header>
+
+<!-- Daily reminder banner: shown by JS at the reminder time (Settings → Daily Reminder) -->
+<div id="reminder-banner" class="banner hidden" role="alert">⏰ Time to check your Top 3! <button id="reminder-dismiss" class="btn small" type="button">Got it</button></div>
 
 <!-- Print-only title: filled in by JS before printing (e.g. "Daily Plan — Tuesday 2 December 2026") -->
 <div id="print-header" class="print-only" aria-hidden="true">
@@ -62,6 +74,7 @@
         <h3>📋 Tasks</h3>
         <form id="task-form" class="add-form no-print">
           <input id="task-title" type="text" placeholder="Add a task…" maxlength="200" required>
+          <input id="task-notes" type="text" class="notes-input" placeholder="Note (optional)…" maxlength="200" aria-label="Note">
           <input id="task-time" type="time" aria-label="Time">
           <select id="task-priority" aria-label="Priority">
             <option value="low">Low</option>
@@ -69,6 +82,11 @@
             <option value="high">High</option>
           </select>
           <select id="task-category" aria-label="Category"></select>
+          <select id="task-repeat" aria-label="Repeat">
+            <option value="none" selected>Once</option>
+            <option value="daily">🔁 Daily</option>
+            <option value="weekly">🔁 Weekly</option>
+          </select>
           <label class="check-inline"><input id="task-top3" type="checkbox"> Top 3</label>
           <button class="btn" type="submit">+ Add task</button>
         </form>
@@ -251,6 +269,32 @@
     </div>
   </section>
 
+  <!-- ============ FOCUS ============ -->
+  <section id="view-focus" class="view" aria-label="Focus mode">
+    <div class="view-head no-print">
+      <h2>Focus Mode</h2>
+    </div>
+    <p class="hint">One task, one timer. Nothing else on screen.</p>
+    <div class="card focus-card">
+      <label class="field-label" for="focus-task">Focus on:</label>
+      <select id="focus-task"></select>
+      <h3 id="focus-task-title" class="focus-title">Pick a task to focus on</h3>
+      <p id="focus-mode-label" class="focus-mode">Focus — 25 minutes</p>
+      <p id="focus-timer" class="focus-timer">25:00</p>
+      <div class="focus-controls">
+        <button id="focus-start" class="btn" type="button">▶ Start</button>
+        <button id="focus-pause" class="btn secondary" type="button">⏸ Pause</button>
+        <button id="focus-reset" class="btn secondary" type="button">↺ Reset</button>
+      </div>
+      <div class="focus-controls">
+        <button id="focus-mode-focus" class="btn small" type="button">Focus 25 min</button>
+        <button id="focus-mode-break" class="btn small secondary" type="button">Break 5 min</button>
+      </div>
+      <p id="focus-sessions" class="task-meta">0 focus sessions today</p>
+      <p id="focus-done-msg" class="saved-note hidden"></p>
+    </div>
+  </section>
+
   <!-- ============ SETTINGS ============ -->
   <section id="view-settings" class="view" aria-label="Settings">
     <div class="view-head no-print">
@@ -282,11 +326,26 @@
       </select>
     </div>
     <div class="card">
+      <h3>⏰ Daily Reminder</h3>
+      <p class="hint">Get a reminder to check your Top 3. It shows in the app when it is open — and as a phone notification if you allow it.</p>
+      <label class="check-line"><input id="set-reminder" type="checkbox"> Remind me every day</label>
+      <label class="field-label" for="set-reminder-time">Reminder time</label>
+      <input id="set-reminder-time" type="time" value="09:00">
+      <p class="hint">Honest limit: reminders need the app open in your browser (or installed on your Home Screen). They cannot wake up a phone that is off.</p>
+    </div>
+    <div class="card">
+      <h3>🔁 Repeating Tasks</h3>
+      <p class="hint">Tasks that repeat. Finishing one creates the next. Deleting one stops it repeating.</p>
+      <ul id="repeat-list" class="task-list"></ul>
+      <p id="repeat-empty" class="empty-note">No repeating tasks yet — set “Repeat” to Daily or Weekly when you add a task.</p>
+    </div>
+    <div class="card">
       <h3>👁 Show / Hide Sections</h3>
       <label class="check-line"><input id="set-brain" type="checkbox" checked> Brain Dump box</label>
       <label class="check-line"><input id="set-dopamine" type="checkbox" checked> Dopamine Menu</label>
       <label class="check-line"><input id="set-habits" type="checkbox" checked> Today's Habits</label>
       <label class="check-line"><input id="set-low" type="checkbox"> 🌿 Low-Energy Day mode (gentle day)</label>
+      <label class="check-line"><input id="set-celebrate" type="checkbox" checked> 🎉 Celebrations (confetti when you finish your Top 3 or reach a 7-day streak)</label>
     </div>
     <div class="card">
       <h3>🏷 Categories</h3>
@@ -318,5 +377,6 @@
 <script src="seed-data.js"></script>
 <script src="local-store.js"></script>
 <script src="app.js"></script>
+<div id="toast-wrap" aria-live="polite"></div>
 </body>
 </html>

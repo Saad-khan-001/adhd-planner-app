@@ -10,13 +10,17 @@ const Database = require('better-sqlite3');
 
 const DEFAULT_SETTINGS = {
   theme: 'calm',          // calm | focus | warm | dark
-  accent: '#2e7d6b',      // custom accent colour (hex)
+  accent: '#2e7d6b',      // custom accent colour (hex) — used only when accentCustom is '1'
+  accentCustom: '0',      // '1' = the user picked their own accent; '0' = use the theme's own accent
   fontSize: 'normal',     // normal | large
   startOfWeek: 'mon',     // mon | sun
   showBrainDump: '1',
   showDopamine: '1',
   showHabits: '1',
   lowEnergy: '0',         // Low-Energy Day gentle mode on/off
+  reminderOn: '0',        // daily reminder on/off ('1' = on)
+  reminderTime: '09:00',  // daily reminder time (HH:MM, local time)
+  celebrations: '1',      // confetti + kind message when Top 3 is done or a 7-day streak is reached
 };
 
 const DEFAULT_CATEGORIES = [
@@ -26,6 +30,7 @@ const DEFAULT_CATEGORIES = [
   { name: 'Work', color: '#8a6d3b' },
   { name: 'Home', color: '#7d5ba6' },
   { name: 'Family', color: '#c25e7a' },
+  { name: 'Weekly Reset', color: '#178a7a' },
 ];
 
 const DEFAULT_DOPAMINE = [
@@ -46,7 +51,7 @@ const BUILTIN_TEMPLATES = [
     items: [
       { title: 'Drink water and eat breakfast', time: '08:00', priority: 'medium', category: 'Health', top3: 0, dayOffset: 0 },
       { title: 'Brain dump — write everything on my mind', time: '08:30', priority: 'medium', category: 'General', top3: 0, dayOffset: 0 },
-      { title: 'Top 3: pick the 3 most important tasks', time: '09:00', priority: 'high', category: 'General', top3: 1, dayOffset: 0 },
+      { title: 'Top 3: pick the 3 most important tasks', time: '09:00', priority: 'high', category: 'General', top3: 0, dayOffset: 0 },
       { title: 'Work on Top 3 task 1 (25 minutes)', time: '09:15', priority: 'high', category: 'Work', top3: 1, dayOffset: 0 },
       { title: 'Dopamine break — 5 minute reward', time: '09:45', priority: 'low', category: 'Health', top3: 0, dayOffset: 0 },
       { title: 'Work on Top 3 task 2 (25 minutes)', time: '10:00', priority: 'high', category: 'Work', top3: 1, dayOffset: 0 },
@@ -115,14 +120,14 @@ const BUILTIN_TEMPLATES = [
     kind: 'weekly',
     description: 'Start the week right: plan, tidy, review last week, and set one goal.',
     items: [
-      { title: 'Review last week — what went well?', time: '09:00', priority: 'medium', category: 'General', top3: 0, dayOffset: 0 },
-      { title: 'Pick Top 3 goals for this week', time: '09:30', priority: 'high', category: 'General', top3: 1, dayOffset: 0 },
-      { title: 'Plan meals for the week', time: '10:00', priority: 'medium', category: 'Home', top3: 0, dayOffset: 0 },
-      { title: 'Tidy desk and workspace (15 minutes)', time: '10:30', priority: 'low', category: 'Home', top3: 0, dayOffset: 0 },
-      { title: 'Check calendar and appointments', time: '11:00', priority: 'medium', category: 'General', top3: 0, dayOffset: 0 },
-      { title: 'Laundry and clothes for the week', time: '14:00', priority: 'low', category: 'Home', top3: 0, dayOffset: 2 },
-      { title: 'Mid-week check: how is the week going?', time: '18:00', priority: 'medium', category: 'General', top3: 0, dayOffset: 3 },
-      { title: 'Sunday evening: plan next week', time: '19:00', priority: 'medium', category: 'General', top3: 0, dayOffset: 6 },
+      { title: 'Review last week — what went well?', time: '09:00', priority: 'medium', category: 'Weekly Reset', top3: 0, dayOffset: 0 },
+      { title: 'Pick Top 3 goals for this week', time: '09:30', priority: 'high', category: 'Weekly Reset', top3: 1, dayOffset: 0 },
+      { title: 'Plan meals for the week', time: '10:00', priority: 'medium', category: 'Weekly Reset', top3: 0, dayOffset: 0 },
+      { title: 'Tidy desk and workspace (15 minutes)', time: '10:30', priority: 'low', category: 'Weekly Reset', top3: 0, dayOffset: 0 },
+      { title: 'Check calendar and appointments', time: '11:00', priority: 'medium', category: 'Weekly Reset', top3: 0, dayOffset: 0 },
+      { title: 'Laundry and clothes for the week', time: '14:00', priority: 'low', category: 'Weekly Reset', top3: 0, dayOffset: 2 },
+      { title: 'Mid-week check: how is the week going?', time: '18:00', priority: 'medium', category: 'Weekly Reset', top3: 0, dayOffset: 3 },
+      { title: 'Sunday evening: plan next week', time: '19:00', priority: 'medium', category: 'Weekly Reset', top3: 0, dayOffset: 6 },
     ],
   },
 ];
@@ -145,6 +150,7 @@ function openDb(dbPath) {
       done INTEGER NOT NULL DEFAULT 0,
       top3 INTEGER NOT NULL DEFAULT 0,
       notes TEXT DEFAULT '',
+      repeat TEXT NOT NULL DEFAULT 'none' CHECK (repeat IN ('none','daily','weekly')),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS brain_dump (
@@ -209,6 +215,12 @@ function openDb(dbPath) {
       value TEXT NOT NULL
     );
   `);
+
+  // Migration for databases created before the 'repeat' column existed.
+  const taskCols = db.prepare('PRAGMA table_info(tasks)').all().map((c) => c.name);
+  if (!taskCols.includes('repeat')) {
+    db.exec("ALTER TABLE tasks ADD COLUMN repeat TEXT NOT NULL DEFAULT 'none'");
+  }
 
   // Seed settings.
   const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?');

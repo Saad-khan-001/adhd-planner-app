@@ -46,7 +46,8 @@ test('seed data matches server/db.js', async () => {
   assert.equal(JSON.stringify(seed.settings), JSON.stringify(db.DEFAULT_SETTINGS));
   assert.equal(JSON.stringify(seed.templates), JSON.stringify(db.BUILTIN_TEMPLATES));
   assert.equal(seed.templates.length, 6);
-  assert.equal(seed.categories.length, 6);
+  assert.equal(seed.categories.length, 7);
+  assert.ok(seed.categories.some((c) => c.name === 'Weekly Reset'), 'Weekly Reset category must exist so the reset checklist can fill');
   assert.equal(seed.dopamine.length, 5);
   assert.equal(seed.templates[0].name, 'ADHD Daily Focus');
   assert.equal(seed.templates[0].items.length, 10);
@@ -281,4 +282,118 @@ test('public folder serves over plain static HTTP', async (t) => {
 
   const css = await (await fetch(base + '/styles.css')).text();
   assert.ok(css.includes('@media print'), 'print stylesheet must be present in static mode');
+});
+
+function localDate(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function addDays(dateStr, n) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return localDate(new Date(y, m - 1, d + n));
+}
+
+test('static store: applying a template twice does not double tasks, Top 3 capped at 3', async () => {
+  const { LocalStore } = makeStore();
+  const templates = await LocalStore.request('/api/templates');
+  const focus = templates.find((t) => t.name === 'ADHD Daily Focus');
+  const day = '2026-12-15';
+  const first = await LocalStore.request('/api/templates/' + focus.id + '/apply', {
+    method: 'POST', body: JSON.stringify({ date: day }),
+  });
+  assert.equal(first.created, 10);
+  const second = await LocalStore.request('/api/templates/' + focus.id + '/apply', {
+    method: 'POST', body: JSON.stringify({ date: day }),
+  });
+  assert.equal(second.created, 0);
+  assert.equal(second.skipped, 10);
+  const tasks = await LocalStore.request('/api/tasks?date=' + day);
+  assert.equal(tasks.filter((t) => t.top3).length, 3);
+});
+
+test('static store: Weekly Reset fills the checklist; notes and repeating tasks work', async () => {
+  const { LocalStore } = makeStore();
+  const templates = await LocalStore.request('/api/templates');
+  const reset = templates.find((t) => t.name === 'Weekly Reset');
+  const applied = await LocalStore.request('/api/templates/' + reset.id + '/apply', {
+    method: 'POST', body: JSON.stringify({ date: '2026-12-07' }),
+  });
+  assert.ok(applied.created >= 8);
+  const week = await LocalStore.request('/api/tasks?from=2026-12-07&to=2026-12-13');
+  assert.ok(week.filter((t) => t.category === 'Weekly Reset').length >= 8);
+
+  // Applied mid-week (Wednesday), every task must still land inside that week.
+  const midweek = await LocalStore.request('/api/templates/' + reset.id + '/apply', {
+    method: 'POST', body: JSON.stringify({ date: '2026-12-16' }),
+  });
+  assert.ok(midweek.created >= 8);
+  const week2 = await LocalStore.request('/api/tasks?from=2026-12-14&to=2026-12-20');
+  const reset2 = week2.filter((t) => t.category === 'Weekly Reset');
+  assert.ok(reset2.length >= 8, 'all 8 reset tasks must land inside the week');
+  assert.ok(reset2.some((t) => t.date === '2026-12-20'), 'the Sunday item must land on Sunday of the same week');
+
+  const noted = await LocalStore.request('/api/tasks', {
+    method: 'POST', body: JSON.stringify({ title: 'Notes task', date: today, notes: 'Call before noon' }),
+  });
+  assert.equal(noted.notes, 'Call before noon');
+
+  const day = '2026-12-15';
+  const daily = await LocalStore.request('/api/tasks', {
+    method: 'POST', body: JSON.stringify({ title: 'Daily repeat task', date: day, repeat: 'daily' }),
+  });
+  const toggled = await LocalStore.request('/api/tasks/' + daily.id + '/toggle', { method: 'POST' });
+  assert.equal(toggled.done, true);
+  assert.ok(toggled.nextTask);
+  assert.equal(toggled.nextTask.date, addDays(day, 1));
+  const weekly = await LocalStore.request('/api/tasks', {
+    method: 'POST', body: JSON.stringify({ title: 'Weekly repeat task', date: day, repeat: 'weekly' }),
+  });
+  const wt = await LocalStore.request('/api/tasks/' + weekly.id + '/toggle', { method: 'POST' });
+  assert.equal(wt.nextTask.date, addDays(day, 7));
+});
+
+test('static store: streak uses local dates; reminder and celebration settings', async () => {
+  const { LocalStore } = makeStore();
+  const created = await LocalStore.request('/api/habits', {
+    method: 'POST', body: JSON.stringify({ name: 'Local streak habit', color: '#2e9e6b' }),
+  });
+  const localToday = localDate(new Date());
+  const localYesterday = addDays(localToday, -1);
+  await LocalStore.request('/api/habits/' + created.id + '/check', {
+    method: 'POST', body: JSON.stringify({ date: localYesterday, checked: true }),
+  });
+  const checked = await LocalStore.request('/api/habits/' + created.id + '/check', {
+    method: 'POST', body: JSON.stringify({ date: localToday, checked: true }),
+  });
+  assert.equal(checked.streak, 2);
+
+  const s = await LocalStore.request('/api/settings');
+  assert.equal(s.reminderOn, '0');
+  assert.equal(s.reminderTime, '09:00');
+  assert.equal(s.celebrations, '1');
+  const updated = await LocalStore.request('/api/settings', {
+    method: 'PUT', body: JSON.stringify({ reminderOn: '1', reminderTime: '07:30' }),
+  });
+  assert.equal(updated.reminderTime, '07:30');
+  await assert.rejects(
+    LocalStore.request('/api/settings', { method: 'PUT', body: JSON.stringify({ reminderTime: '9am' }) }),
+    /invalid setting/
+  );
+});
+
+test('public folder serves PWA files over plain static HTTP', async (t) => {
+  const server = await serveStatic(publicDir);
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  for (const file of ['/manifest.json', '/sw.js', '/favicon.svg', '/sitemap.xml', '/icons/icon.svg']) {
+    const res = await fetch(base + file);
+    assert.equal(res.status, 200, file + ' must load over static HTTP');
+  }
+  const manifest = await (await fetch(base + '/manifest.json')).json();
+  assert.equal(manifest.name, 'ADHD Planner');
+  const html = await (await fetch(base + '/')).text();
+  assert.ok(html.includes('id="view-focus"'), 'Focus view must exist in static mode');
+  assert.ok(html.includes('id="task-repeat"'), 'repeat select must exist in static mode');
+  assert.ok(html.includes('id="reminder-banner"'), 'reminder banner must exist in static mode');
+  assert.ok(html.includes('rel="manifest"'), 'manifest link must exist in static mode');
 });

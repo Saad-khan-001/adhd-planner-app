@@ -4,12 +4,16 @@ const ADHD_SEED = {
   "settings": {
     "theme": "calm",
     "accent": "#2e7d6b",
+    "accentCustom": "0",
     "fontSize": "normal",
     "startOfWeek": "mon",
     "showBrainDump": "1",
     "showDopamine": "1",
     "showHabits": "1",
-    "lowEnergy": "0"
+    "lowEnergy": "0",
+    "reminderOn": "0",
+    "reminderTime": "09:00",
+    "celebrations": "1"
   },
   "categories": [
     {
@@ -35,6 +39,10 @@ const ADHD_SEED = {
     {
       "name": "Family",
       "color": "#c25e7a"
+    },
+    {
+      "name": "Weekly Reset",
+      "color": "#178a7a"
     }
   ],
   "dopamine": [
@@ -71,7 +79,7 @@ const ADHD_SEED = {
           "time": "09:00",
           "priority": "high",
           "category": "General",
-          "top3": 1,
+          "top3": 0,
           "dayOffset": 0
         },
         {
@@ -377,7 +385,7 @@ const ADHD_SEED = {
           "title": "Review last week — what went well?",
           "time": "09:00",
           "priority": "medium",
-          "category": "General",
+          "category": "Weekly Reset",
           "top3": 0,
           "dayOffset": 0
         },
@@ -385,7 +393,7 @@ const ADHD_SEED = {
           "title": "Pick Top 3 goals for this week",
           "time": "09:30",
           "priority": "high",
-          "category": "General",
+          "category": "Weekly Reset",
           "top3": 1,
           "dayOffset": 0
         },
@@ -393,7 +401,7 @@ const ADHD_SEED = {
           "title": "Plan meals for the week",
           "time": "10:00",
           "priority": "medium",
-          "category": "Home",
+          "category": "Weekly Reset",
           "top3": 0,
           "dayOffset": 0
         },
@@ -401,7 +409,7 @@ const ADHD_SEED = {
           "title": "Tidy desk and workspace (15 minutes)",
           "time": "10:30",
           "priority": "low",
-          "category": "Home",
+          "category": "Weekly Reset",
           "top3": 0,
           "dayOffset": 0
         },
@@ -409,7 +417,7 @@ const ADHD_SEED = {
           "title": "Check calendar and appointments",
           "time": "11:00",
           "priority": "medium",
-          "category": "General",
+          "category": "Weekly Reset",
           "top3": 0,
           "dayOffset": 0
         },
@@ -417,7 +425,7 @@ const ADHD_SEED = {
           "title": "Laundry and clothes for the week",
           "time": "14:00",
           "priority": "low",
-          "category": "Home",
+          "category": "Weekly Reset",
           "top3": 0,
           "dayOffset": 2
         },
@@ -425,7 +433,7 @@ const ADHD_SEED = {
           "title": "Mid-week check: how is the week going?",
           "time": "18:00",
           "priority": "medium",
-          "category": "General",
+          "category": "Weekly Reset",
           "top3": 0,
           "dayOffset": 3
         },
@@ -433,7 +441,7 @@ const ADHD_SEED = {
           "title": "Sunday evening: plan next week",
           "time": "19:00",
           "priority": "medium",
-          "category": "General",
+          "category": "Weekly Reset",
           "top3": 0,
           "dayOffset": 6
         }
