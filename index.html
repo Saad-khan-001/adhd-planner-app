@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADHD Planner — Free Daily, Weekly, Monthly &amp; Yearly Planner</title>
+<meta name="description" content="A free ADHD planner: daily, weekly, monthly and yearly plans, habit tracker, templates and full customisation. No account, no payment.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="app-header no-print">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">🧠</span>
+    <div>
+      <h1>ADHD Planner</h1>
+      <p class="tagline">One small step at a time.</p>
+    </div>
+  </div>
+  <nav class="tabs" aria-label="Planner views">
+    <button class="tab active" data-view="daily">Daily</button>
+    <button class="tab" data-view="weekly">Weekly</button>
+    <button class="tab" data-view="monthly">Monthly</button>
+    <button class="tab" data-view="yearly">Yearly</button>
+    <button class="tab" data-view="habits">Habits</button>
+    <button class="tab" data-view="templates">Templates</button>
+    <button class="tab" data-view="settings">Settings</button>
+  </nav>
+</header>
+
+<!-- Print-only title: filled in by JS before printing (e.g. "Daily Plan — Tuesday 2 December 2026") -->
+<div id="print-header" class="print-only" aria-hidden="true">
+  <h2 id="print-title">ADHD Planner</h2>
+  <p id="print-subtitle"></p>
+</div>
+
+<main id="app">
+
+  <!-- ============ DAILY ============ -->
+  <section id="view-daily" class="view active" aria-label="Daily planner">
+    <div class="view-head no-print">
+      <h2>Daily Plan</h2>
+      <div class="view-controls">
+        <button id="daily-prev" class="btn small" type="button">← Yesterday</button>
+        <input id="daily-date" type="date" aria-label="Choose a day">
+        <button id="daily-next" class="btn small" type="button">Tomorrow →</button>
+        <button id="daily-today" class="btn small" type="button">Today</button>
+        <button class="btn small print-btn" type="button" data-print="daily">🖨 Print this day</button>
+      </div>
+    </div>
+    <p id="daily-date-label" class="date-label"></p>
+    <div id="low-energy-banner" class="banner hidden">🌿 Low-Energy Day is on — only small steps today. Rest is allowed.</div>
+
+    <div class="daily-grid">
+      <div class="card">
+        <h3>⭐ Top 3 Today</h3>
+        <p class="hint">Pick only 3 important things. Small wins count.</p>
+        <ul id="top3-list" class="task-list"></ul>
+        <p id="top3-empty" class="empty-note">No Top 3 yet — star a task below to add it here.</p>
+      </div>
+
+      <div class="card">
+        <h3>📋 Tasks</h3>
+        <form id="task-form" class="add-form no-print">
+          <input id="task-title" type="text" placeholder="Add a task…" maxlength="200" required>
+          <input id="task-time" type="time" aria-label="Time">
+          <select id="task-priority" aria-label="Priority">
+            <option value="low">Low</option>
+            <option value="medium" selected>Medium</option>
+            <option value="high">High</option>
+          </select>
+          <select id="task-category" aria-label="Category"></select>
+          <label class="check-inline"><input id="task-top3" type="checkbox"> Top 3</label>
+          <button class="btn" type="submit">+ Add task</button>
+        </form>
+        <ul id="task-list" class="task-list"></ul>
+        <p id="task-empty" class="empty-note">No tasks yet. Add one above — or apply a template.</p>
+        <p class="progress"><span id="task-progress-text"></span></p>
+        <div class="progress-bar"><div id="task-progress-fill"></div></div>
+      </div>
+
+      <div class="card" id="brain-dump-card">
+        <h3>💭 Brain Dump</h3>
+        <p class="hint">Write everything on your mind. Clear your head, then turn ideas into tasks.</p>
+        <form id="dump-form" class="add-form no-print">
+          <input id="dump-text" type="text" placeholder="Anything on your mind…" maxlength="200" required>
+          <button class="btn" type="submit">+ Add</button>
+        </form>
+        <ul id="dump-list" class="dump-list"></ul>
+      </div>
+
+      <div class="card" id="dopamine-card">
+        <h3>🎁 Dopamine Menu</h3>
+        <p class="hint">Small rewards for after a focus block. Pick one when you finish a task.</p>
+        <form id="dopamine-form" class="add-form no-print">
+          <input id="dopamine-text" type="text" placeholder="Add a small reward…" maxlength="120" required>
+          <button class="btn" type="submit">+ Add</button>
+        </form>
+        <ul id="dopamine-list" class="reward-list"></ul>
+      </div>
+
+      <div class="card" id="habits-daily-card">
+        <h3>✅ Today's Habits</h3>
+        <ul id="habits-daily-list" class="habit-check-list"></ul>
+        <p id="habits-daily-empty" class="empty-note">No habits yet — add one in the Habits tab.</p>
+      </div>
+    </div>
+    <div class="print-notes print-only">
+      <h3>Notes</h3>
+      <div class="write-lines"><span></span><span></span><span></span><span></span><span></span></div>
+    </div>
+  </section>
+
+  <!-- ============ WEEKLY ============ -->
+  <section id="view-weekly" class="view" aria-label="Weekly planner">
+    <div class="view-head no-print">
+      <h2>Weekly Plan</h2>
+      <div class="view-controls">
+        <button id="week-prev" class="btn small" type="button">← Last week</button>
+        <button id="week-next" class="btn small" type="button">Next week →</button>
+        <button id="week-today" class="btn small" type="button">This week</button>
+        <button class="btn small print-btn" type="button" data-print="weekly">🖨 Print this week</button>
+      </div>
+    </div>
+    <p id="week-label" class="date-label"></p>
+    <div id="week-grid" class="week-grid"></div>
+    <div class="card">
+      <h3>🔄 Weekly Reset Checklist</h3>
+      <p class="hint">Tick these off during the week. They come from the Weekly Reset template — or add your own.</p>
+      <ul id="reset-list" class="task-list"></ul>
+      <p id="reset-empty" class="empty-note">No reset tasks yet. Apply the “Weekly Reset” template below, or add a task with the “Weekly Reset” category.</p>
+      <button id="apply-reset" class="btn no-print" type="button">Apply Weekly Reset template</button>
+    </div>
+    <div class="card">
+      <h3>📝 Week Review</h3>
+      <label class="field-label" for="review-well">What went well?</label>
+      <textarea id="review-well" rows="3" placeholder="Write what went well this week…"></textarea>
+      <label class="field-label" for="review-change">What will I change next week?</label>
+      <textarea id="review-change" rows="3" placeholder="One small change for next week…"></textarea>
+      <button id="review-save" class="btn no-print" type="button">Save review</button>
+      <p id="review-saved" class="saved-note hidden">Saved ✓</p>
+    </div>
+    <div class="print-notes print-only">
+      <h3>Notes</h3>
+      <div class="write-lines"><span></span><span></span><span></span><span></span><span></span></div>
+    </div>
+  </section>
+
+  <!-- ============ MONTHLY ============ -->
+  <section id="view-monthly" class="view" aria-label="Monthly planner">
+    <div class="view-head no-print">
+      <h2>Monthly Plan</h2>
+      <div class="view-controls">
+        <button id="month-prev" class="btn small" type="button">← Last month</button>
+        <button id="month-next" class="btn small" type="button">Next month →</button>
+        <button id="month-today" class="btn small" type="button">This month</button>
+        <button class="btn small print-btn" type="button" data-print="monthly">🖨 Print this month</button>
+      </div>
+    </div>
+    <p id="month-label" class="date-label"></p>
+    <div id="month-grid" class="month-grid"></div>
+    <div class="card">
+      <h3>🎯 Month Goals</h3>
+      <form id="month-goal-form" class="add-form no-print">
+        <input id="month-goal-title" type="text" placeholder="New goal for this month…" maxlength="200" required>
+        <input id="month-goal-target" type="number" min="1" step="1" value="1" aria-label="Target number" class="num-input">
+        <input id="month-goal-unit" type="text" placeholder="unit (e.g. books)" maxlength="30" aria-label="Unit">
+        <button class="btn" type="submit">+ Add goal</button>
+      </form>
+      <ul id="month-goals" class="goal-list"></ul>
+    </div>
+    <div class="print-notes print-only">
+      <h3>Notes</h3>
+      <div class="write-lines"><span></span><span></span><span></span><span></span><span></span></div>
+    </div>
+  </section>
+
+  <!-- ============ YEARLY ============ -->
+  <section id="view-yearly" class="view" aria-label="Yearly planner">
+    <div class="view-head no-print">
+      <h2>Yearly Plan</h2>
+      <div class="view-controls">
+        <button id="year-prev" class="btn small" type="button">← Last year</button>
+        <button id="year-next" class="btn small" type="button">Next year →</button>
+        <button id="year-today" class="btn small" type="button">This year</button>
+        <button class="btn small print-btn" type="button" data-print="yearly">🖨 Print this year</button>
+      </div>
+    </div>
+    <p id="year-label" class="date-label"></p>
+    <div id="year-grid" class="year-grid"></div>
+    <div class="card">
+      <h3>🏆 Year Goals</h3>
+      <form id="year-goal-form" class="add-form no-print">
+        <input id="year-goal-title" type="text" placeholder="New goal for this year…" maxlength="200" required>
+        <input id="year-goal-target" type="number" min="1" step="1" value="1" aria-label="Target number" class="num-input">
+        <input id="year-goal-unit" type="text" placeholder="unit (e.g. courses)" maxlength="30" aria-label="Unit">
+        <button class="btn" type="submit">+ Add goal</button>
+      </form>
+      <ul id="year-goals" class="goal-list"></ul>
+    </div>
+    <div class="card">
+      <h3>📈 Habits This Year</h3>
+      <ul id="year-habits" class="goal-list"></ul>
+      <p id="year-habits-empty" class="empty-note">No habits yet — add one in the Habits tab.</p>
+    </div>
+    <div class="print-notes print-only">
+      <h3>Notes</h3>
+      <div class="write-lines"><span></span><span></span><span></span><span></span><span></span></div>
+    </div>
+  </section>
+
+  <!-- ============ HABITS ============ -->
+  <section id="view-habits" class="view" aria-label="Habit tracker">
+    <div class="view-head no-print">
+      <h2>Habit Tracker</h2>
+      <div class="view-controls">
+        <button id="habit-week-prev" class="btn small" type="button">← Last week</button>
+        <button id="habit-week-next" class="btn small" type="button">Next week →</button>
+        <button id="habit-week-today" class="btn small" type="button">This week</button>
+      </div>
+    </div>
+    <p class="hint">Tick a habit each day you do it. Streaks grow one day at a time — missing one day is okay.</p>
+    <form id="habit-form" class="add-form no-print">
+      <input id="habit-name" type="text" placeholder="New habit (e.g. Read 10 minutes)…" maxlength="120" required>
+      <input id="habit-color" type="color" value="#2e7d6b" aria-label="Habit colour">
+      <button class="btn" type="submit">+ Add habit</button>
+    </form>
+    <div id="habit-grid" class="habit-grid"></div>
+    <p id="habit-empty" class="empty-note">No habits yet. Add your first habit above.</p>
+  </section>
+
+  <!-- ============ TEMPLATES ============ -->
+  <section id="view-templates" class="view" aria-label="Templates">
+    <div class="view-head no-print">
+      <h2>Templates</h2>
+    </div>
+    <p class="hint">One click fills a day or week with a ready plan. You can change everything afterwards.</p>
+    <div class="no-print" style="margin-bottom:12px">
+      <label class="field-label" for="template-date">Apply to this date:</label>
+      <input id="template-date" type="date">
+    </div>
+    <div id="template-list" class="template-grid"></div>
+    <div class="card no-print">
+      <h3>🧩 My Routines</h3>
+      <p class="hint">Save your own routine (a list of tasks) and apply it to any day.</p>
+      <form id="routine-form" class="add-form">
+        <input id="routine-name" type="text" placeholder="Routine name (e.g. Morning routine)…" maxlength="120" required>
+        <input id="routine-items" type="text" placeholder="Tasks, separated by ; (e.g. Wake up; Drink water; Stretch)" maxlength="500" required>
+        <button class="btn" type="submit">+ Save routine</button>
+      </form>
+      <ul id="routine-list" class="routine-list"></ul>
+    </div>
+  </section>
+
+  <!-- ============ SETTINGS ============ -->
+  <section id="view-settings" class="view" aria-label="Settings">
+    <div class="view-head no-print">
+      <h2>Settings</h2>
+    </div>
+    <div class="card">
+      <h3>🎨 Look &amp; Feel</h3>
+      <label class="field-label" for="set-theme">Theme</label>
+      <select id="set-theme">
+        <option value="calm">Calm (green)</option>
+        <option value="focus">Focus (blue)</option>
+        <option value="warm">Warm (orange)</option>
+        <option value="dark">Dark</option>
+      </select>
+      <label class="field-label" for="set-accent">Accent colour</label>
+      <input id="set-accent" type="color" value="#2e7d6b">
+      <label class="field-label" for="set-font">Text size</label>
+      <select id="set-font">
+        <option value="normal">Normal</option>
+        <option value="large">Large</option>
+      </select>
+    </div>
+    <div class="card">
+      <h3>📅 Calendar</h3>
+      <label class="field-label" for="set-week">Week starts on</label>
+      <select id="set-week">
+        <option value="mon">Monday</option>
+        <option value="sun">Sunday</option>
+      </select>
+    </div>
+    <div class="card">
+      <h3>👁 Show / Hide Sections</h3>
+      <label class="check-line"><input id="set-brain" type="checkbox" checked> Brain Dump box</label>
+      <label class="check-line"><input id="set-dopamine" type="checkbox" checked> Dopamine Menu</label>
+      <label class="check-line"><input id="set-habits" type="checkbox" checked> Today's Habits</label>
+      <label class="check-line"><input id="set-low" type="checkbox"> 🌿 Low-Energy Day mode (gentle day)</label>
+    </div>
+    <div class="card">
+      <h3>🏷 Categories</h3>
+      <form id="category-form" class="add-form">
+        <input id="category-name" type="text" placeholder="New category name…" maxlength="40" required>
+        <input id="category-color" type="color" value="#6b7c93" aria-label="Category colour">
+        <button class="btn" type="submit">+ Add category</button>
+      </form>
+      <ul id="category-list" class="category-list"></ul>
+    </div>
+    <div class="card">
+      <h3>💾 Your Data</h3>
+      <p class="hint">Your data stays on your own device (or your server, if you run one). Export a backup any time.</p>
+      <button id="export-btn" class="btn" type="button">⬇ Export my data (JSON)</button>
+      <label class="btn file-btn" for="import-file">⬆ Import data (JSON)</label>
+      <input id="import-file" type="file" accept=".json,application/json" class="hidden">
+      <p id="import-msg" class="saved-note hidden"></p>
+      <p class="hint">Tip: import replaces data with the same IDs and adds new items. Keep a backup before importing.</p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="app-footer no-print">
+  <p>ADHD Planner — free for everyone. No account, no payment, no tracking. Made with care.</p>
+  <p id="storage-note"></p>
+</footer>
+
+<script src="seed-data.js"></script>
+<script src="local-store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
